@@ -1,0 +1,102 @@
+/* SmartSearch Admin Styles */
+
+.smartsearch-admin {
+    max-width: 900px;
+}
+
+.smartsearch-card {
+    background: #fff;
+    border: 1px solid #ccd0d4;
+    border-radius: 4px;
+    padding: 20px;
+    margin: 20px 0;
+}
+
+.smartsearch-card h2 {
+    margin-top: 0;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #eee;
+}
+
+/* Stats Grid */
+.smartsearch-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 20px;
+    margin: 20px 0;
+}
+
+.smartsearch-stat-card {
+    background: #fff;
+    border: 1px solid #ccd0d4;
+    border-radius: 4px;
+    padding: 20px;
+    text-align: center;
+}
+
+.smartsearch-stat-card h3 {
+    margin: 0 0 10px 0;
+    font-size: 14px;
+    color: #666;
+    font-weight: normal;
+}
+
+.smartsearch-stat-card .stat-value {
+    font-size: 36px;
+    font-weight: bold;
+    color: #6B4EFF;
+}
+
+.smartsearch-stat-card .stat-period {
+    font-size: 12px;
+    color: #999;
+    margin-top: 5px;
+}
+
+/* Usage Bar */
+.usage-bar {
+    background: #e0e0e0;
+    border-radius: 10px;
+    height: 20px;
+    overflow: hidden;
+    margin-top: 10px;
+}
+
+.usage-fill {
+    background: linear-gradient(90deg, #6B4EFF, #9B7EFF);
+    height: 100%;
+    border-radius: 10px;
+    transition: width 0.3s ease;
+}
+
+/* Connection Status */
+#connection-status {
+    margin-left: 10px;
+}
+
+#connection-status.success {
+    color: #00a32a;
+}
+
+#connection-status.error {
+    color: #d63638;
+}
+
+/* Sync Status */
+#sync-status {
+    margin-left: 10px;
+}
+
+/* Form tweaks */
+.smartsearch-admin .form-table th {
+    width: 200px;
+}
+
+.smartsearch-admin .regular-text {
+    width: 300px;
+}
+
+/* Color picker fix */
+.smartsearch-color-picker {
+    width: 100px !important;
+}

@@ -1,0 +1,61 @@
+Deployment Instructions
+1. Backend Server Setup
+bash
+
+
+# Clone and navigate to backend
+cd backend
+# Create .env file
+cat > .env << EOF
+DATABASE_URL=postgresql://smartsearch:password@localhost:5432/smartsearch
+REDIS_URL=redis://localhost:6379/0
+QDRANT_HOST=localhost
+QDRANT_PORT=6333
+EOF
+# Start services with Docker
+docker-compose up -d
+# Wait for services to be ready
+sleep 30
+# The API will be available at [localhost](http://localhost:8000)
+2. Create Your First Tenant (API Key)
+bash
+
+
+# Generate an API key for a store
+curl -X POST "[localhost](http://localhost:8000/v1/admin/tenants)" \
+  -H "Content-Type: application/json" \
+  -H "X-Admin-Key: your-admin-secret-key-change-this" \
+  -d '{
+    "store_url": "[yourstore.com](https://yourstore.com)",
+    "store_name": "My WooCommerce Store",
+    "plan": "starter"
+  }'
+# Response will include the API key:
+# {
+#   "id": 1,
+#   "api_key": "sk_live_xxxxxxxxxxxx",
+#   ...
+# }
+3. WordPress Plugin Installation
+Copy the wordpress-plugin/smartsearch-ai folder to your WordPress /wp-content/plugins/ directory
+Update SMARTSEARCH_API_URL in smartsearch-ai.php to point to your backend server
+Activate the plugin in WordPress admin
+Go to SmartSearch AI → Settings
+Enter the API key you generated
+Click Test Connection
+Click Sync All Products Now
+4. Build Minified Widget (Optional)
+bash
+
+
+cd widget/src
+# For production, minify widget.js
+# You can use any minifier like terser:
+npx terser widget.js -o ../dist/widget.min.js --compress --mangle
+# Copy to plugin assets
+cp ../dist/widget.min.js ../../wordpress-plugin/smartsearch-ai/assets/js/
+This is the complete, production-ready codebase. You have:
+
+Backend: FastAPI server with vector search, intent parsing, caching, and analytics
+WordPress Plugin: Settings page, product sync, webhooks, widget injection, tracking
+Widget: Vanilla JS frontend with search, results display, and add-to-cart
