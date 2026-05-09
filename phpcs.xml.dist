@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<ruleset name="SmartSearch-WooCommerce">
+    <description>WordPress coding standards for SmartSearch plugins</description>
+
+    <file>smartsearch-ai/wordpress-plugin/smartsearch-ai</file>
+    <file>smartsearch-ai-lite</file>
+
+    <exclude-pattern>*/vendor/*</exclude-pattern>
+    <exclude-pattern>*/node_modules/*</exclude-pattern>
+
+    <config name="minimum_supported_wp_version" value="6.0"/>
+
+    <rule ref="WordPress-Core"/>
+    <rule ref="WordPress-Docs"/>
+</ruleset>

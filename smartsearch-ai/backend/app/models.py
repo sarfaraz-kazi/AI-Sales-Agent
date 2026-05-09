@@ -37,6 +37,7 @@ class AnalyticsEvent(Base):
     query = Column(Text)
     page_url = Column(Text)
     position = Column(Integer)
+    duration_seconds = Column(Integer)
     created_at = Column(DateTime, server_default=func.now(), index=True)
 
 

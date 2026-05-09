@@ -18,6 +18,10 @@ class SmartSearch_Widget {
      * Check if widget should be shown
      */
     private function should_show_widget() {
+        if (class_exists('SmartSearch_License') && !SmartSearch_License::is_active()) {
+            return false;
+        }
+
         // Check API key
         $api_key = get_option('smartsearch_api_key', '');
         if (empty($api_key)) {
@@ -75,7 +79,7 @@ class SmartSearch_Widget {
         // Widget JS - loaded async to not block page
         wp_enqueue_script(
             'smartsearch-widget',
-            SMARTSEARCH_PLUGIN_URL . 'assets/js/widget.min.js',
+            SMARTSEARCH_PLUGIN_URL . 'assets/js/widget.js',
             [],
             SMARTSEARCH_VERSION,
             true

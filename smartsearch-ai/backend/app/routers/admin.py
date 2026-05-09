@@ -1,16 +1,25 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 import secrets
 
+from ..config import get_settings
 from ..database import get_db
 from ..models import Tenant, PlanType
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
 
-# Simple admin auth - replace with proper auth in production
-ADMIN_SECRET = "your-admin-secret-key-change-this"
+def require_admin_key(x_admin_key: str | None = Header(default=None, alias="X-Admin-Key")):
+    secret = (get_settings().admin_secret_key or "").strip()
+    if not secret:
+        raise HTTPException(
+            status_code=503,
+            detail="Admin API disabled: set ADMIN_SECRET_KEY environment variable",
+        )
+    if not x_admin_key or x_admin_key != secret:
+        raise HTTPException(status_code=403, detail="Invalid admin key")
+    return True
 
 
 class CreateTenantRequest(BaseModel):
@@ -29,20 +38,13 @@ class TenantResponse(BaseModel):
     active: bool
 
 
-def verify_admin(x_admin_key: str):
-    if x_admin_key != ADMIN_SECRET:
-        raise HTTPException(status_code=403, detail="Invalid admin key")
-    return True
-
-
 @router.post("/tenants", response_model=TenantResponse)
 async def create_tenant(
     request: CreateTenantRequest,
-    x_admin_key: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _admin: bool = Depends(require_admin_key),
 ):
     """Create a new tenant (store) - Admin only."""
-    verify_admin(x_admin_key)
     
     # Generate unique API key
     api_key = f"sk_live_{secrets.token_hex(24)}"
@@ -79,11 +81,10 @@ async def create_tenant(
 
 @router.get("/tenants")
 async def list_tenants(
-    x_admin_key: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _admin: bool = Depends(require_admin_key),
 ):
     """List all tenants - Admin only."""
-    verify_admin(x_admin_key)
     
     tenants = db.query(Tenant).all()
     return [
@@ -104,11 +105,10 @@ async def list_tenants(
 @router.post("/tenants/{tenant_id}/reset-usage")
 async def reset_usage(
     tenant_id: int,
-    x_admin_key: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _admin: bool = Depends(require_admin_key),
 ):
     """Reset monthly usage counter - run this on 1st of each month."""
-    verify_admin(x_admin_key)
     
     tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
     if not tenant:
@@ -122,11 +122,10 @@ async def reset_usage(
 
 @router.post("/reset-all-usage")
 async def reset_all_usage(
-    x_admin_key: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _admin: bool = Depends(require_admin_key),
 ):
     """Reset usage for all tenants - run monthly via cron."""
-    verify_admin(x_admin_key)
     
     db.query(Tenant).update({Tenant.queries_this_month: 0})
     db.commit()

@@ -38,9 +38,15 @@ class IntentParser:
                    'silver', 'brown', 'beige', 'cream', 'teal', 'coral', 'magenta'],
         'hindi': ['lal', 'neela', 'hara', 'safed', 'kala', 'peela', 'gulabi'],
         'hindi_to_english': {
-            'lal': 'red', 'neela': 'blue', 'hara': 'green', 
+            'lal': 'red', 'neela': 'blue', 'hara': 'green',
             'safed': 'white', 'kala': 'black', 'peela': 'yellow', 'gulabi': 'pink'
-        }
+        },
+        # Latin transliterations common in Gujarati search queries
+        'gujarati': ['lal', 'nilu', 'nila', 'hara', 'safed', 'kalo', 'peelu', 'gulabi', 'jamli', 'bhura'],
+        'gujarati_to_english': {
+            'nilu': 'blue', 'nila': 'blue', 'kalo': 'black', 'peelu': 'yellow',
+            'jamli': 'purple', 'bhura': 'brown',
+        },
     }
     
     OCCASIONS = {
@@ -56,6 +62,11 @@ class IntentParser:
         'men': ['men', 'mens', "men's", 'male', 'gents', 'boys', 'boy', 'him', 'husband', 'dad', 'father', 'brother'],
         'women': ['women', 'womens', "women's", 'female', 'ladies', 'girls', 'girl', 'her', 'wife', 'mom', 'mother', 'sister'],
         'kids': ['kids', 'children', 'child', 'baby', 'infant', 'toddler'],
+    }
+    
+    INTENT_KEYWORDS = {
+        'browse': ['show me', 'display', 'list', 'what do you have', 'what all', 'catalog', 'browse'],
+        'buy': ['buy', 'purchase', 'order', 'want', 'need', 'looking for', 'dhundh raha', 'chahiye', 'find me', 'get me'],
     }
     
     CATEGORY_KEYWORDS = {
@@ -92,6 +103,9 @@ class IntentParser:
         # Extract categories
         result.categories = self._extract_categories(q)
         
+        # buy vs browse (browse wins if both match)
+        result.intent = self._extract_intent(q)
+        
         # Clean query for embedding (remove extracted entities)
         result.cleaned_query = self._clean_query(q, result)
         
@@ -119,6 +133,7 @@ class IntentParser:
         """Extract color mentions from query."""
         colors = []
         words = query.split()
+        gu_map = self.COLORS.get('gujarati_to_english', {})
         
         for word in words:
             word_clean = re.sub(r'[^\w]', '', word)
@@ -126,8 +141,18 @@ class IntentParser:
                 colors.append(word_clean)
             elif word_clean in self.COLORS['hindi']:
                 colors.append(self.COLORS['hindi_to_english'].get(word_clean, word_clean))
+            elif word_clean in self.COLORS.get('gujarati', []):
+                colors.append(gu_map.get(word_clean, word_clean))
         
         return list(set(colors))
+    
+    def _extract_intent(self, query: str) -> str:
+        """Classify query as browse vs buy (default buy)."""
+        if any(kw in query for kw in self.INTENT_KEYWORDS['browse']):
+            return 'browse'
+        if any(kw in query for kw in self.INTENT_KEYWORDS['buy']):
+            return 'buy'
+        return 'buy'
     
     def _extract_occasions(self, query: str) -> list:
         """Extract occasion mentions from query."""

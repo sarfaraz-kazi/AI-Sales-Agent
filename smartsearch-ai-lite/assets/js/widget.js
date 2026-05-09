@@ -347,10 +347,17 @@
     }
 
     function track(event, data = {}) {
-        const body = { event, session_id: sessionId, ...data };
-        navigator.sendBeacon 
-            ? navigator.sendBeacon(config.restUrl + 'track', JSON.stringify(body))
-            : fetch(config.restUrl + 'track', { method: 'POST', body: JSON.stringify(body) });
+        const body = JSON.stringify({ event, session_id: sessionId, ...data });
+        fetch(config.restUrl + 'track', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-WP-Nonce': config.nonce,
+            },
+            body,
+            keepalive: true,
+            credentials: 'same-origin',
+        }).catch(() => {});
     }
 
     function formatNum(n) {

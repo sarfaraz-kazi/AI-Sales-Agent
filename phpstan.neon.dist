@@ -1,0 +1,7 @@
+parameters:
+    level: 3
+    paths:
+        - smartsearch-ai-lite
+        - smartsearch-ai/wordpress-plugin/smartsearch-ai
+    excludePaths:
+        - vendor

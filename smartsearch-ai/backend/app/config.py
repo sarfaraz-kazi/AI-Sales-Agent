@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     
     # Rate limiting
     default_rate_limit: int = 1000  # queries per month
+    burst_queries_per_minute: int = 120  # per-tenant rolling minute (Redis)
+
+    # Admin API (tenant provisioning). Set via ADMIN_SECRET_KEY in production.
+    admin_secret_key: str = ""
+
+    # Request logging
+    log_level: str = "INFO"
     
     class Config:
         env_file = ".env"

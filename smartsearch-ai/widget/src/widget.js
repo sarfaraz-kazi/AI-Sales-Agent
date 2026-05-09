@@ -14,6 +14,8 @@
     let isLoading = false;
     let sessionId = '';
     let results = [];
+    let widgetOpenedAt = 0;
+    let lastSearchQuery = '';
     
     // Elements
     let widget, fab, panel, input, resultsContainer, closeBtn;
@@ -49,17 +51,72 @@
 
     // Inject CSS
     function injectStyles() {
-        const css = `
+        const isInline = config.position === 'inline';
+        const panelAlign = config.position === 'bottom-left' ? 'left: 0;' : 'right: 0;';
+        const fabCorner = config.position === 'bottom-left' ? 'left: 20px;' : 'right: 20px;';
+
+        const layoutCss = isInline ? `
+            #smartsearch-widget {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                font-size: 14px;
+                line-height: 1.5;
+                position: relative;
+                z-index: 1;
+                width: 100%;
+                max-width: 440px;
+                margin: 12px auto;
+            }
+            #smartsearch-fab {
+                width: 100%;
+                height: 48px;
+                border-radius: 10px;
+                background: ${config.color || '#6B4EFF'};
+                border: none;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 10px;
+                box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+                transition: transform 0.2s, box-shadow 0.2s;
+            }
+            #smartsearch-fab:hover {
+                transform: translateY(-1px);
+                box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            }
+            #smartsearch-fab svg {
+                width: 22px;
+                height: 22px;
+                fill: white;
+            }
+            #smartsearch-panel {
+                display: none;
+                position: relative;
+                bottom: auto;
+                left: auto;
+                right: auto;
+                width: 100%;
+                max-width: 100%;
+                margin-top: 12px;
+                background: white;
+                border-radius: 16px;
+                box-shadow: 0 8px 32px rgba(0,0,0,0.12);
+                overflow: hidden;
+            }
+            #smartsearch-panel.open {
+                display: block;
+                animation: ssSlideUp 0.25s ease;
+            }
+        ` : `
             #smartsearch-widget {
                 font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
                 font-size: 14px;
                 line-height: 1.5;
                 position: fixed;
                 z-index: 999999;
-                ${config.position === 'bottom-left' ? 'left: 20px;' : 'right: 20px;'}
+                ${fabCorner}
                 bottom: 20px;
             }
-            
             #smartsearch-fab {
                 width: 56px;
                 height: 56px;
@@ -73,23 +130,20 @@
                 box-shadow: 0 4px 12px rgba(0,0,0,0.15);
                 transition: transform 0.2s, box-shadow 0.2s;
             }
-            
             #smartsearch-fab:hover {
                 transform: scale(1.05);
                 box-shadow: 0 6px 16px rgba(0,0,0,0.2);
             }
-            
             #smartsearch-fab svg {
                 width: 24px;
                 height: 24px;
                 fill: white;
             }
-            
             #smartsearch-panel {
                 display: none;
                 position: absolute;
                 bottom: 70px;
-                ${config.position === 'bottom-left' ? 'left: 0;' : 'right: 0;'}
+                ${panelAlign}
                 width: 380px;
                 max-width: calc(100vw - 40px);
                 background: white;
@@ -97,11 +151,13 @@
                 box-shadow: 0 8px 32px rgba(0,0,0,0.15);
                 overflow: hidden;
             }
-            
             #smartsearch-panel.open {
                 display: block;
                 animation: ssSlideUp 0.25s ease;
             }
+        `;
+
+        const css = layoutCss + `
             
             @keyframes ssSlideUp {
                 from { opacity: 0; transform: translateY(10px); }
@@ -308,11 +364,10 @@
             }
             
             @media (max-width: 480px) {
-                #smartsearch-panel {
+                #smartsearch-widget:not(.smartsearch-inline) #smartsearch-panel {
                     width: calc(100vw - 40px);
                     bottom: 80px;
                 }
-                
                 .ss-results {
                     max-height: 300px;
                 }
@@ -328,10 +383,13 @@
     function createWidget() {
         widget = document.createElement('div');
         widget.id = 'smartsearch-widget';
+        if (config.position === 'inline') {
+            widget.classList.add('smartsearch-inline');
+        }
         
         widget.innerHTML = `
             <button id="smartsearch-fab" aria-label="Search products">
-                <svg viewBox="0 0 24 24" xmlns="[w3.org](http://www.w3.org/2000/svg)">
+                <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                     <path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 0 0 1.48-5.34c-.47-2.78-2.79-5-5.59-5.34a6.505 6.505 0 0 0-7.27 7.27c.34 2.8 2.56 5.12 5.34 5.59a6.5 6.5 0 0 0 5.34-1.48l.27.28v.79l4.25 4.25c.41.41 1.08.41 1.49 0 .41-.41.41-1.08 0-1.49L15.5 14zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
                 </svg>
             </button>
@@ -364,7 +422,7 @@
                 </div>
                 
                 <div class="ss-powered">
-                    Powered by <a href="[yoursite.com](https://yoursite.com)" target="_blank">SmartSearch AI</a>
+                    Powered by <a href="https://yoursite.com" target="_blank" rel="noopener noreferrer">SmartSearch AI</a>
                 </div>
             </div>
         `;
@@ -439,6 +497,7 @@
     // Open widget
     function openWidget() {
         isOpen = true;
+        widgetOpenedAt = Date.now();
         panel.classList.add('open');
         input.focus();
         trackEvent('widget_open');
@@ -448,13 +507,16 @@
     function closeWidget() {
         isOpen = false;
         panel.classList.remove('open');
-        trackEvent('widget_close');
+        var elapsed = widgetOpenedAt ? Math.round((Date.now() - widgetOpenedAt) / 1000) : 0;
+        trackEvent('widget_close', { duration_seconds: elapsed });
+        widgetOpenedAt = 0;
     }
 
     // Search
     function search(query) {
         if (isLoading) return;
         
+        lastSearchQuery = query;
         isLoading = true;
         resultsContainer.innerHTML = `
             <div class="ss-loading">
@@ -498,6 +560,9 @@
     // Render results
     function renderResults() {
         if (results.length === 0) {
+            if (lastSearchQuery) {
+                trackEvent('search_no_results', { query: lastSearchQuery });
+            }
             resultsContainer.innerHTML = `
                 <div class="ss-no-results">
                     <p>No products found. Try a different search.</p>
@@ -519,7 +584,7 @@
                          alt="${escapeHtml(product.name)}" 
                          class="ss-product-image"
                          loading="lazy"
-                         onerror="this.src='data:image/svg+xml,<svg xmlns=%22[w3.org](http://www.w3.org/2000/svg%22) width=%2264%22 height=%2264%22><rect fill=%22%23f5f5f5%22 width=%22100%%22 height=%22100%%22/></svg>'">
+                         onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2264%22 height=%2264%22><rect fill=%22%23f5f5f5%22 width=%22100%%22 height=%22100%%22/></svg>'">
                     <div class="ss-product-info">
                         <p class="ss-product-name">${escapeHtml(product.name)}</p>
                         <div class="ss-product-price">${priceHtml}</div>
@@ -626,6 +691,7 @@
         if (data.product_id) formData.append('product_id', data.product_id);
         if (data.query) formData.append('query', data.query);
         if (data.position !== undefined) formData.append('position', data.position);
+        if (data.duration_seconds !== undefined) formData.append('duration_seconds', data.duration_seconds);
         
         // Use sendBeacon if available (non-blocking)
         if (navigator.sendBeacon) {
@@ -637,7 +703,10 @@
 
     // Helpers
     function formatPrice(price) {
-        return parseFloat(price).toLocaleString('en-IN');
+        var loc = 'en-IN';
+        if (config.language === 'gu') loc = 'gu-IN';
+        else if (config.language === 'hi') loc = 'hi-IN';
+        return parseFloat(price).toLocaleString(loc);
     }
     
     function escapeHtml(text) {

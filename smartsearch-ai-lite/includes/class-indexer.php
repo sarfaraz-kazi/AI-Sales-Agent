@@ -13,16 +13,11 @@ class SmartSearch_Indexer {
         // Hooks for automatic reindexing
         add_action('woocommerce_new_product', [$this, 'index_product']);
         add_action('woocommerce_update_product', [$this, 'index_product']);
+        add_action('woocommerce_save_product_variation', [$this, 'on_variation_save'], 10, 2);
         add_action('before_delete_post', [$this, 'delete_product_index']);
         
-        // Scheduled full rebuild
         add_action('smartsearch_build_index', [$this, 'build_full_index']);
         add_action('smartsearch_daily_index', [$this, 'build_full_index']);
-        
-        // Schedule daily rebuild
-        if (!wp_next_scheduled('smartsearch_daily_index')) {
-            wp_schedule_event(strtotime('tomorrow 3:00am'), 'daily', 'smartsearch_daily_index');
-        }
     }
     
     /**
@@ -75,14 +70,44 @@ class SmartSearch_Indexer {
         if (!$product || $product->get_status() !== 'publish') {
             return;
         }
-        
+
+        if ($product->is_type('variation')) {
+            $this->index_variation_entries($product);
+            return;
+        }
+
+        if ($product->is_type('variable')) {
+            $table = $wpdb->prefix . 'smartsearch_index';
+            $wpdb->delete($table, ['product_id' => $product_id]);
+            foreach ($product->get_children() as $vid) {
+                $v = wc_get_product($vid);
+                if ($v && $v->get_status() === 'publish') {
+                    $this->index_variation_entries($v);
+                }
+            }
+            return;
+        }
+
+        $this->index_simple_product_entries($product);
+    }
+
+    public function on_variation_save($variation_id, $i = null) {
+        $this->index_product((int) $variation_id);
+    }
+
+    /**
+     * @param WC_Product $product Simple / external / grouped parent, etc.
+     */
+    private function index_simple_product_entries($product) {
+        global $wpdb;
+
+        $product_id = $product->get_id();
         $table = $wpdb->prefix . 'smartsearch_index';
-        
-        // Remove existing entries for this product
+
         $wpdb->delete($table, ['product_id' => $product_id]);
-        
+
         $entries = [];
-        
+
         // Product name (highest weight)
         $name_words = $this->tokenize($product->get_name());
         foreach ($name_words as $word) {
@@ -191,7 +216,118 @@ class SmartSearch_Indexer {
             }
         }
         
-        // Batch insert
+        foreach ($entries as $entry) {
+            $wpdb->replace($table, $entry);
+        }
+    }
+
+    /**
+     * @param WC_Product_Variation $variation
+     */
+    private function index_variation_entries($variation) {
+        global $wpdb;
+
+        if (!$variation->is_type('variation')) {
+            return;
+        }
+
+        $parent = wc_get_product($variation->get_parent_id());
+        if (!$parent) {
+            return;
+        }
+
+        $product_id = $variation->get_id();
+        $table = $wpdb->prefix . 'smartsearch_index';
+
+        $wpdb->delete($table, ['product_id' => $product_id]);
+
+        $entries = [];
+
+        $name_words = $this->tokenize($variation->get_name());
+        foreach ($name_words as $word) {
+            $entries[] = [
+                'product_id' => $product_id,
+                'term' => $word,
+                'term_type' => 'name',
+                'weight' => 3.0,
+            ];
+        }
+
+        $sku = $variation->get_sku();
+        if ($sku) {
+            $entries[] = [
+                'product_id' => $product_id,
+                'term' => mb_strtolower($sku),
+                'term_type' => 'sku',
+                'weight' => 2.5,
+            ];
+        }
+
+        $categories = wp_get_post_terms($parent->get_id(), 'product_cat', ['fields' => 'names']);
+        foreach ($categories as $cat) {
+            foreach ($this->tokenize($cat) as $word) {
+                $entries[] = [
+                    'product_id' => $product_id,
+                    'term' => $word,
+                    'term_type' => 'category',
+                    'weight' => 2.0,
+                ];
+            }
+        }
+
+        $tags = wp_get_post_terms($parent->get_id(), 'product_tag', ['fields' => 'names']);
+        foreach ($tags as $tag) {
+            foreach ($this->tokenize($tag) as $word) {
+                $entries[] = [
+                    'product_id' => $product_id,
+                    'term' => $word,
+                    'term_type' => 'tag',
+                    'weight' => 1.5,
+                ];
+            }
+        }
+
+        foreach ($variation->get_attributes() as $meta_key => $value) {
+            if ($value === '' || $value === null) {
+                continue;
+            }
+            $taxonomy = str_replace('attribute_', '', $meta_key);
+            $taxonomy = sanitize_title($taxonomy);
+            if (taxonomy_exists($taxonomy)) {
+                $term = get_term_by('slug', $value, $taxonomy);
+                $label = $term ? $term->name : $value;
+                foreach ($this->tokenize($label) as $word) {
+                    $entries[] = [
+                        'product_id' => $product_id,
+                        'term' => $word,
+                        'term_type' => 'attribute',
+                        'weight' => 1.8,
+                    ];
+                }
+            } else {
+                foreach ($this->tokenize((string) $value) as $word) {
+                    $entries[] = [
+                        'product_id' => $product_id,
+                        'term' => $word,
+                        'term_type' => 'attribute',
+                        'weight' => 1.8,
+                    ];
+                }
+            }
+        }
+
+        $short_desc = $parent->get_short_description();
+        if ($short_desc) {
+            foreach (array_slice($this->tokenize(wp_strip_all_tags($short_desc)), 0, 30) as $word) {
+                $entries[] = [
+                    'product_id' => $product_id,
+                    'term' => $word,
+                    'term_type' => 'description',
+                    'weight' => 0.8,
+                ];
+            }
+        }
+
         foreach ($entries as $entry) {
             $wpdb->replace($table, $entry);
         }
@@ -201,7 +337,8 @@ class SmartSearch_Indexer {
      * Delete product from index
      */
     public function delete_product_index($post_id) {
-        if (get_post_type($post_id) !== 'product') {
+        $pt = get_post_type($post_id);
+        if ($pt !== 'product' && $pt !== 'product_variation') {
             return;
         }
         

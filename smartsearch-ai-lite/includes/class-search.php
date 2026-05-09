@@ -32,11 +32,13 @@ class SmartSearch_Search {
             // Fallback: use original query words
             $all_keywords = preg_split('/\s+/', mb_strtolower($query));
         }
+
+        $all_keywords = $this->typo_expand_via_synonyms($all_keywords);
         
         // Build the search query
         $product_scores = $this->calculate_scores($all_keywords, $parsed);
         
-        // Apply filters and get products
+        // Apply filters and get products ($limit may be large for theme search pagination)
         $products = $this->get_filtered_products($product_scores, $parsed, $limit);
         
         return [
@@ -98,7 +100,7 @@ class SmartSearch_Search {
         }
         
         $sql .= "(" . implode(' OR ', $where_parts) . ")";
-        $sql .= " GROUP BY product_id HAVING score > 0 ORDER BY score DESC LIMIT 200";
+        $sql .= ' GROUP BY product_id HAVING score > 0 ORDER BY score DESC LIMIT 500';
         
         $results = $wpdb->get_results($wpdb->prepare($sql, $values), ARRAY_A);
         
@@ -111,12 +113,43 @@ class SmartSearch_Search {
     }
     
     /**
-     * Get filtered products with details
+     * Fuzzy-match keywords against synonym table (Levenshtein distance 1, length ≥ 4).
      */
-    private function get_filtered_products($product_scores, $parsed, $limit) {
+    private function typo_expand_via_synonyms(array $keywords) {
+        global $wpdb;
+
+        $table = $wpdb->prefix . 'smartsearch_synonyms';
+        $extra = [];
+
+        foreach ($keywords as $kw) {
+            $kw = mb_strtolower((string) $kw);
+            if (mb_strlen($kw) < 4 || !function_exists('levenshtein')) {
+                continue;
+            }
+            $like = $wpdb->esc_like(mb_substr($kw, 0, 2)) . '%';
+            $terms = $wpdb->get_col($wpdb->prepare("SELECT DISTINCT term FROM `{$table}` WHERE term LIKE %s LIMIT 100", $like));
+            foreach ($terms as $t) {
+                $t = mb_strtolower((string) $t);
+                if ($t === $kw) {
+                    continue;
+                }
+                if (levenshtein($kw, $t) === 1) {
+                    $extra[] = $t;
+                }
+            }
+        }
+
+        return array_values(array_unique(array_merge($keywords, $extra)));
+    }
+
+    /**
+     * Get filtered products with details
+     *
+     * @param int $max_return Max products to return (widget uses ~8; shop may use 300).
+     */
+    private function get_filtered_products($product_scores, $parsed, $max_return) {
         if (empty($product_scores)) {
-            // Fallback: return recent products
-            return $this->get_fallback_products($limit);
+            return $this->get_fallback_products(min($max_return, 24));
         }
         
         $product_ids = array_keys($product_scores);
@@ -125,7 +158,7 @@ class SmartSearch_Search {
         $args = [
             'status' => 'publish',
             'include' => $product_ids,
-            'limit' => $limit * 2, // Get more, then filter
+            'limit' => min(500, max(count($product_ids), $max_return * 2)),
             'stock_status' => 'instock',
         ];
         
@@ -169,7 +202,7 @@ class SmartSearch_Search {
             return $b['score'] <=> $a['score'];
         });
         
-        return array_slice($formatted, 0, $limit);
+        return array_slice($formatted, 0, min(500, (int) $max_return));
     }
     
     /**

@@ -17,7 +17,9 @@ class SmartSearch_Tracker {
         register_rest_route('smartsearch/v1', '/track', [
             'methods' => 'POST',
             'callback' => [$this, 'track_event'],
-            'permission_callback' => '__return_true',
+            'permission_callback' => function ($request) {
+                return SmartSearch_REST_Security::permission_with_nonce_and_ratelimit($request, 'track');
+            },
         ]);
     }
     

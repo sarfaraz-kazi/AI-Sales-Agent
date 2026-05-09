@@ -27,37 +27,47 @@ class SmartSearch_Tracker {
         $event_type = sanitize_text_field($_POST['event'] ?? '');
         $session_id = sanitize_text_field($_POST['session_id'] ?? '');
         $product_id = intval($_POST['product_id'] ?? 0);
-        $query = sanitize_text_field($_POST['query'] ?? '');
+        $query = isset($_POST['query']) ? sanitize_text_field(wp_unslash($_POST['query'])) : '';
         $page_url = esc_url_raw($_POST['page'] ?? '');
+        $position = isset($_POST['position']) ? intval($_POST['position']) : null;
+        $duration_seconds = isset($_POST['duration_seconds']) ? max(0, intval($_POST['duration_seconds'])) : null;
         
-        // Validate event type
-        $valid_events = ['widget_open', 'widget_close', 'query_sent', 'product_click', 'add_to_cart'];
+        $valid_events = ['widget_open', 'widget_close', 'query_sent', 'product_click', 'add_to_cart', 'search_no_results'];
         if (!in_array($event_type, $valid_events)) {
             wp_send_json_error('Invalid event type');
         }
         
-        // Store locally
-        $wpdb->insert(
-            $wpdb->prefix . 'smartsearch_events',
-            [
-                'event_type' => $event_type,
-                'session_id' => $session_id,
-                'product_id' => $product_id > 0 ? $product_id : null,
-                'query' => $query ?: null,
-                'page_url' => $page_url ?: null,
-                'created_at' => current_time('mysql'),
-            ]
-        );
+        $row = [
+            'event_type' => $event_type,
+            'session_id' => $session_id,
+            'product_id' => $product_id > 0 ? $product_id : null,
+            'query' => $query !== '' ? $query : null,
+            'page_url' => $page_url ?: null,
+            'created_at' => current_time('mysql'),
+        ];
+        if ($position !== null) {
+            $row['position'] = $position;
+        }
+        if ($duration_seconds !== null) {
+            $row['duration_seconds'] = $duration_seconds;
+        }
+        $wpdb->insert($wpdb->prefix . 'smartsearch_events', $row);
         
-        // Also send to backend (non-blocking)
         $api = new SmartSearch_API();
-        $api->track_event([
+        $payload = [
             'event' => $event_type,
             'session_id' => $session_id,
             'product_id' => $product_id > 0 ? (string) $product_id : null,
-            'query' => $query ?: null,
+            'query' => $query !== '' ? $query : null,
             'page' => $page_url ?: null,
-        ]);
+        ];
+        if ($position !== null) {
+            $payload['position'] = $position;
+        }
+        if ($duration_seconds !== null) {
+            $payload['duration_seconds'] = $duration_seconds;
+        }
+        $api->track_event($payload);
         
         wp_send_json_success();
     }

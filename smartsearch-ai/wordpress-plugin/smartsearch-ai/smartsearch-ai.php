@@ -1,13 +1,13 @@
 <?php
 /**
  * Plugin Name: SmartSearch AI for WooCommerce
- * Plugin URI: [yoursite.com](https://yoursite.com/smartsearch)
+ * Plugin URI: https://yoursite.com/smartsearch
  * Description: AI-powered conversational product discovery for WooCommerce stores. Customers describe what they want in natural language and get instant, relevant results.
  * Version: 1.0.0
  * Author: Your Name
- * Author URI: [yoursite.com](https://yoursite.com)
+ * Author URI: https://yoursite.com
  * License: GPL v2 or later
- * License URI: [gnu.org](https://www.gnu.org/licenses/gpl-2.0.html)
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: smartsearch-ai
  * Domain Path: /languages
  * Requires at least: 6.0
@@ -25,7 +25,11 @@ if (!defined('ABSPATH')) {
 define('SMARTSEARCH_VERSION', '1.0.0');
 define('SMARTSEARCH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SMARTSEARCH_PLUGIN_URL', plugin_dir_url(__FILE__));
-define('SMARTSEARCH_API_URL', '[api.yourserver.com](https://api.yourserver.com/v1/)'); // Change this
+define('SMARTSEARCH_API_URL', 'https://api.yourserver.com/v1/'); // Change this to your FastAPI base (must end with /v1/)
+
+// Optional licensing:
+// define('SMARTSEARCH_LICENSE_API_URL', 'https://license.yourserver.com/v1/validate');
+// define('SMARTSEARCH_LICENSE_HMAC_SECRET', 'shared-secret-for-signature-verification');
 
 /**
  * Check if WooCommerce is active
@@ -53,12 +57,16 @@ function smartsearch_init() {
     }
 
     // Load classes
+    require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-license.php';
     require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-api.php';
     require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-admin.php';
     require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-sync.php';
     require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-webhooks.php';
     require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-widget.php';
     require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-tracker.php';
+    require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-shop-search.php';
+
+    new SmartSearch_License();
 
     // Initialize components
     new SmartSearch_Admin();
@@ -66,8 +74,32 @@ function smartsearch_init() {
     new SmartSearch_Webhooks();
     new SmartSearch_Widget();
     new SmartSearch_Tracker();
+    new SmartSearch_Shop_Search();
 }
 add_action('plugins_loaded', 'smartsearch_init');
+add_action('plugins_loaded', 'smartsearch_maybe_upgrade_db', 5);
+
+/**
+ * Add new columns on upgrade (dbDelta does not ALTER).
+ */
+function smartsearch_maybe_upgrade_db() {
+    global $wpdb;
+    $ver = get_option('smartsearch_db_version', '1.0');
+    if (version_compare($ver, '1.1', '>=')) {
+        return;
+    }
+    $table = $wpdb->prefix . 'smartsearch_events';
+    $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
+    if ($exists === $table) {
+        if ($wpdb->get_var("SHOW COLUMNS FROM `{$table}` LIKE 'position'") === null) {
+            $wpdb->query("ALTER TABLE `{$table}` ADD COLUMN position INT NULL");
+        }
+        if ($wpdb->get_var("SHOW COLUMNS FROM `{$table}` LIKE 'duration_seconds'") === null) {
+            $wpdb->query("ALTER TABLE `{$table}` ADD COLUMN duration_seconds INT UNSIGNED NULL");
+        }
+    }
+    update_option('smartsearch_db_version', '1.1');
+}
 
 /**
  * Plugin activation
@@ -81,6 +113,15 @@ function smartsearch_activate() {
         wp_schedule_single_event(time() + 30, 'smartsearch_initial_sync');
     }
     
+    if (!wp_next_scheduled('smartsearch_daily_sync')) {
+        wp_schedule_event(time() + DAY_IN_SECONDS, 'daily', 'smartsearch_daily_sync');
+    }
+
+    require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-license.php';
+    if (!wp_next_scheduled('smartsearch_license_periodic_check')) {
+        wp_schedule_event(time() + WEEK_IN_SECONDS, 'weekly', 'smartsearch_license_periodic_check');
+    }
+    
     // Set default options
     add_option('smartsearch_position', 'bottom-right');
     add_option('smartsearch_color', '#6B4EFF');
@@ -90,7 +131,8 @@ function smartsearch_activate() {
     add_option('smartsearch_show_mobile', '1');
     add_option('smartsearch_ab_enabled', '0');
     add_option('smartsearch_ab_percentage', '100');
-    
+    add_option('smartsearch_shop_search_integration', '1');
+
     flush_rewrite_rules();
 }
 register_activation_hook(__FILE__, 'smartsearch_activate');
@@ -101,6 +143,7 @@ register_activation_hook(__FILE__, 'smartsearch_activate');
 function smartsearch_deactivate() {
     wp_clear_scheduled_hook('smartsearch_initial_sync');
     wp_clear_scheduled_hook('smartsearch_daily_sync');
+    wp_clear_scheduled_hook('smartsearch_license_periodic_check');
     flush_rewrite_rules();
 }
 register_deactivation_hook(__FILE__, 'smartsearch_deactivate');
@@ -122,6 +165,8 @@ function smartsearch_create_tables() {
         product_id BIGINT UNSIGNED,
         query TEXT,
         page_url TEXT,
+        position INT NULL,
+        duration_seconds INT UNSIGNED NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_event_type (event_type),
         INDEX idx_created_at (created_at)

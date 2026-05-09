@@ -13,8 +13,24 @@ class SmartSearch_Admin {
         add_action('admin_menu', [$this, 'add_menu']);
         add_action('admin_init', [$this, 'register_settings']);
         add_action('admin_enqueue_scripts', [$this, 'enqueue_scripts']);
+        add_action('admin_notices', [$this, 'license_notice']);
         add_action('wp_ajax_smartsearch_test_connection', [$this, 'ajax_test_connection']);
         add_action('wp_ajax_smartsearch_manual_sync', [$this, 'ajax_manual_sync']);
+    }
+
+    public function license_notice() {
+        if (!current_user_can('manage_woocommerce')) {
+            return;
+        }
+        if (!class_exists('SmartSearch_License') || SmartSearch_License::api_url() === '') {
+            return;
+        }
+        if (SmartSearch_License::is_active()) {
+            return;
+        }
+        echo '<div class="notice notice-error"><p>';
+        esc_html_e('SmartSearch AI: Your license is inactive or could not be verified. Enter a valid license key below or check your connection to the license server.', 'smartsearch-ai');
+        echo '</p></div>';
     }
     
     /**
@@ -57,6 +73,22 @@ class SmartSearch_Admin {
         register_setting('smartsearch_settings', 'smartsearch_api_key', [
             'sanitize_callback' => 'sanitize_text_field',
         ]);
+
+        register_setting('smartsearch_settings', SmartSearch_License::OPTION_KEY, [
+            'sanitize_callback' => function ($raw) {
+                $v = sanitize_text_field($raw);
+                delete_transient(SmartSearch_License::TRANSIENT_RESULT);
+                if ($v === '') {
+                    update_option(SmartSearch_License::OPTION_STATUS, 'inactive');
+                    return '';
+                }
+                if (SmartSearch_License::api_url() !== '') {
+                    $lic = new SmartSearch_License();
+                    $lic->remote_validate($v);
+                }
+                return $v;
+            },
+        ]);
         
         // Widget Settings
         register_setting('smartsearch_settings', 'smartsearch_position');
@@ -78,8 +110,24 @@ class SmartSearch_Admin {
             'sanitize_callback' => 'absint',
         ]);
         
-        // Excluded pages
-        register_setting('smartsearch_settings', 'smartsearch_excluded_pages');
+        // Excluded pages (post IDs)
+        register_setting('smartsearch_settings', 'smartsearch_shop_search_integration', [
+            'sanitize_callback' => function ($v) {
+                return ($v === '1' || $v === 1) ? '1' : '0';
+            },
+            'default' => '1',
+        ]);
+
+        register_setting('smartsearch_settings', 'smartsearch_excluded_pages', [
+            'sanitize_callback' => function ($value) {
+                if (empty($value) || !is_array($value)) {
+                    return [];
+                }
+                $ids = array_values(array_unique(array_map('absint', $value)));
+                return array_values(array_filter($ids));
+            },
+            'default' => [],
+        ]);
     }
     
     /**
@@ -119,16 +167,24 @@ class SmartSearch_Admin {
      */
     public function render_settings_page() {
         $api_key = get_option('smartsearch_api_key', '');
+        $license_key = get_option(SmartSearch_License::OPTION_KEY, '');
+        $license_status = get_option(SmartSearch_License::OPTION_STATUS, '');
         $position = get_option('smartsearch_position', 'bottom-right');
         $color = get_option('smartsearch_color', '#6B4EFF');
         $title = get_option('smartsearch_title', 'Find Products');
         $placeholder = get_option('smartsearch_placeholder', 'What are you looking for?');
         $language = get_option('smartsearch_language', 'en');
         $show_mobile = get_option('smartsearch_show_mobile', '1');
+        $shop_search_integration = get_option('smartsearch_shop_search_integration', '1');
         $ab_enabled = get_option('smartsearch_ab_enabled', '0');
         $ab_percentage = get_option('smartsearch_ab_percentage', '100');
         $last_sync = get_option('smartsearch_last_sync', '');
         $product_count = get_option('smartsearch_product_count', 0);
+        $excluded_pages = get_option('smartsearch_excluded_pages', []);
+        if (!is_array($excluded_pages)) {
+            $excluded_pages = [];
+        }
+        $excluded_pages = array_map('intval', $excluded_pages);
         
         ?>
         <div class="wrap smartsearch-admin">
@@ -163,6 +219,30 @@ class SmartSearch_Admin {
                                 </p>
                             </td>
                         </tr>
+                        <?php if (SmartSearch_License::api_url() !== '') : ?>
+                        <tr>
+                            <th scope="row">
+                                <label for="smartsearch_license_key"><?php _e('License Key', 'smartsearch-ai'); ?></label>
+                            </th>
+                            <td>
+                                <input type="password"
+                                       id="smartsearch_license_key"
+                                       name="<?php echo esc_attr(SmartSearch_License::OPTION_KEY); ?>"
+                                       value="<?php echo esc_attr($license_key); ?>"
+                                       class="regular-text"
+                                       autocomplete="off">
+                                <p class="description">
+                                    <?php
+                                    printf(
+                                        /* translators: %s: license status */
+                                        esc_html__('Status: %s', 'smartsearch-ai'),
+                                        esc_html($license_status !== '' ? $license_status : __('unknown', 'smartsearch-ai'))
+                                    );
+                                    ?>
+                                </p>
+                            </td>
+                        </tr>
+                        <?php endif; ?>
                     </table>
                 </div>
                 
@@ -182,6 +262,9 @@ class SmartSearch_Admin {
                                     </option>
                                     <option value="bottom-left" <?php selected($position, 'bottom-left'); ?>>
                                         <?php _e('Bottom Left', 'smartsearch-ai'); ?>
+                                    </option>
+                                    <option value="inline" <?php selected($position, 'inline'); ?>>
+                                        <?php _e('Inline (in footer slot)', 'smartsearch-ai'); ?>
                                     </option>
                                 </select>
                             </td>
@@ -246,6 +329,58 @@ class SmartSearch_Admin {
                                            <?php checked($show_mobile, '1'); ?>>
                                     <?php _e('Display widget on mobile devices', 'smartsearch-ai'); ?>
                                 </label>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row">
+                                <?php _e('Theme product search', 'smartsearch-ai'); ?>
+                            </th>
+                            <td>
+                                <input type="hidden" name="smartsearch_shop_search_integration" value="0" />
+                                <label>
+                                    <input type="checkbox"
+                                           name="smartsearch_shop_search_integration"
+                                           value="1"
+                                           <?php checked($shop_search_integration, '1'); ?>>
+                                    <?php _e('Use the same AI search ranking on the WooCommerce search results page (store search box)', 'smartsearch-ai'); ?>
+                                </label>
+                                <p class="description">
+                                    <?php _e('Uses your API (counts toward query quota). Cap per page is lower than Lite; adjust with the smartsearch_shop_max_results filter.', 'smartsearch-ai'); ?>
+                                </p>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+                
+                <!-- Exclude pages -->
+                <div class="smartsearch-card">
+                    <h2><?php _e('Exclude Pages', 'smartsearch-ai'); ?></h2>
+                    <p class="description"><?php _e('The widget will not load on the selected pages.', 'smartsearch-ai'); ?></p>
+                    <table class="form-table">
+                        <tr>
+                            <th scope="row">
+                                <label for="smartsearch_excluded_pages"><?php _e('Pages', 'smartsearch-ai'); ?></label>
+                            </th>
+                            <td>
+                                <input type="hidden" name="smartsearch_excluded_pages[]" value="0" />
+                                <select id="smartsearch_excluded_pages"
+                                        name="smartsearch_excluded_pages[]"
+                                        multiple
+                                        size="8"
+                                        style="width:100%;max-width:480px;">
+                                    <?php
+                                    $pages = get_pages(['sort_column' => 'post_title', 'sort_order' => 'ASC']);
+                                    foreach ($pages as $p) {
+                                        $pid = (int) $p->ID;
+                                        printf(
+                                            '<option value="%1$d"%3$s>%2$s</option>',
+                                            $pid,
+                                            esc_html($p->post_title),
+                                            in_array($pid, $excluded_pages, true) ? ' selected' : ''
+                                        );
+                                    }
+                                    ?>
+                                </select>
                             </td>
                         </tr>
                     </table>

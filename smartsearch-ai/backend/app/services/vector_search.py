@@ -89,7 +89,8 @@ class VectorSearchService:
         price_min: Optional[float] = None,
         price_max: Optional[float] = None,
         in_stock_only: bool = True,
-        limit: int = 8
+        limit: int = 8,
+        offset: int = 0,
     ) -> list:
         """Search for similar products with filters."""
         
@@ -118,6 +119,7 @@ class VectorSearchService:
             query_vector=query_vector,
             query_filter=Filter(must=must_conditions),
             limit=limit,
+            offset=max(0, offset),
             with_payload=True
         )
         

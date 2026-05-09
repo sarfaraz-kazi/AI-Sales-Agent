@@ -20,6 +20,7 @@ class SmartSearch_Webhooks {
         add_action('before_delete_post', [$this, 'on_product_delete']);
         add_action('woocommerce_product_set_stock', [$this, 'on_stock_change']);
         add_action('woocommerce_variation_set_stock', [$this, 'on_variation_stock_change']);
+        add_action('woocommerce_save_product_variation', [$this, 'on_variation_save'], 10, 2);
         
         // Trash/restore
         add_action('wp_trash_post', [$this, 'on_product_trash']);
@@ -58,7 +59,8 @@ class SmartSearch_Webhooks {
      * Handle product delete
      */
     public function on_product_delete($post_id) {
-        if (get_post_type($post_id) !== 'product') {
+        $pt = get_post_type($post_id);
+        if ($pt !== 'product' && $pt !== 'product_variation') {
             return;
         }
         
@@ -69,7 +71,8 @@ class SmartSearch_Webhooks {
      * Handle product trash
      */
     public function on_product_trash($post_id) {
-        if (get_post_type($post_id) !== 'product') {
+        $pt = get_post_type($post_id);
+        if ($pt !== 'product' && $pt !== 'product_variation') {
             return;
         }
         
@@ -80,11 +83,22 @@ class SmartSearch_Webhooks {
      * Handle product restore
      */
     public function on_product_restore($post_id) {
-        if (get_post_type($post_id) !== 'product') {
+        $pt = get_post_type($post_id);
+        if ($pt !== 'product' && $pt !== 'product_variation') {
             return;
         }
         
         $this->sync->sync_product($post_id);
+    }
+    
+    /**
+     * Variation saved from product editor
+     */
+    public function on_variation_save($variation_id, $i = null) {
+        if (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) {
+            return;
+        }
+        wp_schedule_single_event(time(), 'smartsearch_sync_single_product', [$variation_id]);
     }
     
     /**

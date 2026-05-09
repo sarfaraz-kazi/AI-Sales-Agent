@@ -14,23 +14,46 @@ class CacheService:
         self.client = redis.from_url(settings.redis_url, decode_responses=True)
         self.ttl = settings.cache_ttl_seconds
     
-    def _make_key(self, tenant_id: int, query: str) -> str:
-        """Generate cache key from tenant and query."""
-        query_hash = hashlib.md5(query.lower().strip().encode()).hexdigest()
+    def _make_key(
+        self,
+        tenant_id: int,
+        query: str,
+        limit: int = 8,
+        offset: int = 0,
+        in_stock_only: bool = True,
+    ) -> str:
+        """Generate cache key — must include pagination/stock or pages share wrong results."""
+        raw = f"{query.lower().strip()}|{limit}|{offset}|{int(in_stock_only)}"
+        query_hash = hashlib.md5(raw.encode()).hexdigest()
         return f"search:{tenant_id}:{query_hash}"
     
-    def get(self, tenant_id: int, query: str) -> Optional[dict]:
+    def get(
+        self,
+        tenant_id: int,
+        query: str,
+        limit: int = 8,
+        offset: int = 0,
+        in_stock_only: bool = True,
+    ) -> Optional[dict]:
         """Get cached search result."""
-        key = self._make_key(tenant_id, query)
+        key = self._make_key(tenant_id, query, limit, offset, in_stock_only)
         data = self.client.get(key)
         
         if data:
             return json.loads(data)
         return None
     
-    def set(self, tenant_id: int, query: str, result: dict):
+    def set(
+        self,
+        tenant_id: int,
+        query: str,
+        result: dict,
+        limit: int = 8,
+        offset: int = 0,
+        in_stock_only: bool = True,
+    ):
         """Cache search result."""
-        key = self._make_key(tenant_id, query)
+        key = self._make_key(tenant_id, query, limit, offset, in_stock_only)
         self.client.setex(key, self.ttl, json.dumps(result))
     
     def invalidate_tenant(self, tenant_id: int):

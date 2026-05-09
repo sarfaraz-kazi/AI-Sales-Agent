@@ -59,12 +59,14 @@ class SmartSearch_API {
     }
     
     /**
-     * Search products
+     * Search products (supports offset for API clients; shop integration uses a single bulk limit).
      */
-    public function search($query, $limit = 8) {
+    public function search($query, $limit = 8, $offset = 0, $in_stock_only = true) {
         return $this->request('search', 'POST', [
             'query' => $query,
-            'limit' => $limit,
+            'limit' => (int) $limit,
+            'offset' => (int) $offset,
+            'in_stock_only' => (bool) $in_stock_only,
         ]);
     }
     

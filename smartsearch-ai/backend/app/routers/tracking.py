@@ -19,6 +19,7 @@ class TrackingEvent(BaseModel):
     product_id: Optional[str] = None
     query: Optional[str] = None
     position: Optional[int] = None
+    duration_seconds: Optional[int] = None
 
 
 @router.post("")
@@ -30,8 +31,8 @@ async def track_event(
     """Track analytics event from widget."""
     
     # Validate event type
-    valid_events = ['widget_open', 'widget_close', 'query_sent', 
-                    'product_click', 'add_to_cart', 'product_view']
+    valid_events = ['widget_open', 'widget_close', 'query_sent',
+                    'product_click', 'add_to_cart', 'product_view', 'search_no_results']
     
     if event.event not in valid_events:
         return {"success": False, "error": "Invalid event type"}
@@ -44,7 +45,8 @@ async def track_event(
         product_id=event.product_id,
         query=event.query,
         page_url=event.page,
-        position=event.position
+        position=event.position,
+        duration_seconds=event.duration_seconds,
     )
     db.add(db_event)
     db.commit()

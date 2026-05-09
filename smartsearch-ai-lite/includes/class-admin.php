@@ -61,6 +61,12 @@ class SmartSearch_Admin {
         register_setting('smartsearch_settings', 'smartsearch_title', ['sanitize_callback' => 'sanitize_text_field']);
         register_setting('smartsearch_settings', 'smartsearch_placeholder', ['sanitize_callback' => 'sanitize_text_field']);
         register_setting('smartsearch_settings', 'smartsearch_show_mobile');
+        register_setting('smartsearch_settings', 'smartsearch_shop_search_integration', [
+            'sanitize_callback' => function ($v) {
+                return ($v === '1' || $v === 1) ? '1' : '0';
+            },
+            'default' => '1',
+        ]);
     }
     
     public function enqueue_scripts($hook) {
@@ -158,6 +164,18 @@ class SmartSearch_Admin {
                                            <?php checked(get_option('smartsearch_show_mobile', '1'), '1'); ?>>
                                     Display widget on mobile devices
                                 </label>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th>Theme search</th>
+                            <td>
+                                <input type="hidden" name="smartsearch_shop_search_integration" value="0" />
+                                <label>
+                                    <input type="checkbox" name="smartsearch_shop_search_integration" value="1"
+                                           <?php checked(get_option('smartsearch_shop_search_integration', '1'), '1'); ?>>
+                                    Use SmartSearch ranking for the main WooCommerce product search (search results page)
+                                </label>
+                                <p class="description">When customers use the store&rsquo;s search box (not only the widget), results are ordered with the same smart algorithm. You can raise the result cap with the <code>smartsearch_shop_max_results</code> filter (default 300).</p>
                             </td>
                         </tr>
                     </table>

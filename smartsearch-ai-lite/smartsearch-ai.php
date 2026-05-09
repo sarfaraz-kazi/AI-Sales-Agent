@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name: SmartSearch AI for WooCommerce
- * Plugin URI: [yoursite.com](https://yoursite.com/smartsearch)
- * Description: Conversational product search for WooCommerce - no external APIs required.
+ * Plugin Name: SmartSearch AI Lite for WooCommerce
+ * Plugin URI: https://yoursite.com/smartsearch-lite
+ * Description: On-store smart product search (keyword index + synonyms). Upgrade to SmartSearch AI Pro for semantic / hosted AI search.
  * Version: 1.0.0
  * Author: Your Name
  * Requires at least: 6.0
@@ -43,9 +43,9 @@ final class SmartSearch_AI {
     
     private function check_requirements() {
         add_action('admin_init', function() {
-            if (!class_exists('WooCommerce')) {
+            if (!class_exists('WooCommerce') && current_user_can('activate_plugins')) {
                 add_action('admin_notices', function() {
-                    echo '<div class="notice notice-error"><p><strong>SmartSearch AI</strong> requires WooCommerce to be installed and active.</p></div>';
+                    echo '<div class="notice notice-error"><p><strong>SmartSearch AI Lite</strong> requires WooCommerce to be installed and active.</p></div>';
                 });
                 deactivate_plugins(plugin_basename(__FILE__));
             }
@@ -53,12 +53,14 @@ final class SmartSearch_AI {
     }
     
     private function includes() {
+        require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-rest-security.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-parser.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-search.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-indexer.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-admin.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-widget.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-tracker.php';
+        require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-shop-search.php';
     }
     
     private function init_hooks() {
@@ -76,8 +78,8 @@ final class SmartSearch_AI {
         new SmartSearch_Indexer();
         new SmartSearch_Widget();
         new SmartSearch_Tracker();
-        
-        // Register REST API endpoint
+        new SmartSearch_Shop_Search();
+
         add_action('rest_api_init', [$this, 'register_rest_routes']);
     }
     
@@ -85,18 +87,52 @@ final class SmartSearch_AI {
         register_rest_route('smartsearch/v1', '/search', [
             'methods' => 'POST',
             'callback' => [$this, 'handle_search'],
-            'permission_callback' => '__return_true',
+            'permission_callback' => function ($request) {
+                return SmartSearch_REST_Security::permission_with_nonce_and_ratelimit($request, 'search');
+            },
         ]);
+
+        register_rest_route('smartsearch/v1', '/suggestions', [
+            'methods' => 'GET',
+            'callback' => [$this, 'handle_suggestions'],
+            'permission_callback' => function ($request) {
+                return SmartSearch_REST_Security::permission_with_nonce_and_ratelimit($request, 'search');
+            },
+        ]);
+    }
+
+    public function handle_suggestions($request) {
+        global $wpdb;
+
+        $q = sanitize_text_field($request->get_param('q'));
+        if ($q === '' || mb_strlen($q) < 1) {
+            return rest_ensure_response([]);
+        }
+
+        $table = $wpdb->prefix . 'smartsearch_events';
+        $like = $wpdb->esc_like($q) . '%';
+        $sql = $wpdb->prepare(
+            "SELECT DISTINCT query FROM `{$table}` WHERE event_type = %s AND query LIKE %s AND query IS NOT NULL AND query != '' ORDER BY created_at DESC LIMIT 12",
+            'search',
+            $like
+        );
+        $rows = $wpdb->get_col($sql);
+
+        return rest_ensure_response(array_values(array_unique(array_map('sanitize_text_field', $rows))));
     }
     
     public function handle_search($request) {
         $query = sanitize_text_field($request->get_param('query'));
-        $limit = intval($request->get_param('limit')) ?: 8;
-        
+        $limit = (int) $request->get_param('limit');
+        if ($limit < 1) {
+            $limit = 8;
+        }
+        $limit = min(500, $limit);
+
         if (empty($query) || strlen($query) < 2) {
             return new WP_Error('invalid_query', 'Query too short', ['status' => 400]);
         }
-        
+
         $search = new SmartSearch_Search();
         $results = $search->search($query, $limit);
         
@@ -116,10 +152,15 @@ final class SmartSearch_AI {
         add_option('smartsearch_color', '#6B4EFF');
         add_option('smartsearch_title', 'Find Products');
         add_option('smartsearch_placeholder', 'Describe what you\'re looking for...');
-        
+        add_option('smartsearch_shop_search_integration', '1');
+
         // Schedule index build
         if (!wp_next_scheduled('smartsearch_build_index')) {
             wp_schedule_single_event(time() + 60, 'smartsearch_build_index');
+        }
+
+        if (!wp_next_scheduled('smartsearch_daily_index')) {
+            wp_schedule_event(strtotime('tomorrow 3:00am'), 'daily', 'smartsearch_daily_index');
         }
         
         flush_rewrite_rules();
