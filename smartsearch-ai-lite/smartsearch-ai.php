@@ -3,7 +3,7 @@
  * Plugin Name: SmartSearch AI Lite for WooCommerce
  * Plugin URI: https://yoursite.com/smartsearch-lite
  * Description: On-store smart product search (keyword index + synonyms). Upgrade to SmartSearch AI Pro for semantic / hosted AI search.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Author: Your Name
  * Requires at least: 6.0
  * Requires PHP: 8.0
@@ -17,7 +17,20 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('SMARTSEARCH_VERSION', '1.0.0');
+/**
+ * Declare compatibility with WooCommerce features (HPOS, etc.) to clear admin warnings.
+ */
+add_action('before_woocommerce_init', function () {
+    if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {
+        \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility(
+            'custom_order_tables',
+            __FILE__,
+            true
+        );
+    }
+});
+
+define('SMARTSEARCH_VERSION', '1.0.1');
 define('SMARTSEARCH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SMARTSEARCH_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -81,6 +94,32 @@ final class SmartSearch_AI {
         new SmartSearch_Shop_Search();
 
         add_action('rest_api_init', [$this, 'register_rest_routes']);
+        add_action('init', [$this, 'maybe_schedule_index_if_empty'], 30);
+    }
+
+    /**
+     * If the index was never built (e.g. cron delayed), queue a build so search works quickly.
+     */
+    public function maybe_schedule_index_if_empty() {
+        if (!class_exists('WooCommerce') || wp_doing_ajax() || wp_doing_cron()) {
+            return;
+        }
+        global $wpdb;
+        $table = $wpdb->prefix . 'smartsearch_index';
+        $count = (int) $wpdb->get_var("SELECT COUNT(*) FROM `{$table}`");
+        if ($count > 0) {
+            return;
+        }
+        if (wp_next_scheduled('smartsearch_build_index')) {
+            return;
+        }
+        $products_exist = (int) $wpdb->get_var(
+            "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status = 'publish' LIMIT 1"
+        );
+        if ($products_exist < 1) {
+            return;
+        }
+        wp_schedule_single_event(time() + 2, 'smartsearch_build_index');
     }
     
     public function register_rest_routes() {
@@ -154,9 +193,9 @@ final class SmartSearch_AI {
         add_option('smartsearch_placeholder', 'Describe what you\'re looking for...');
         add_option('smartsearch_shop_search_integration', '1');
 
-        // Schedule index build
+        // Schedule index build soon (large catalogs still use cron; admin can rebuild from settings).
         if (!wp_next_scheduled('smartsearch_build_index')) {
-            wp_schedule_single_event(time() + 60, 'smartsearch_build_index');
+            wp_schedule_single_event(time() + 5, 'smartsearch_build_index');
         }
 
         if (!wp_next_scheduled('smartsearch_daily_index')) {

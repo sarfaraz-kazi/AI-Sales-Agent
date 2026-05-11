@@ -303,15 +303,23 @@
             },
             body: JSON.stringify({ query, limit: 8 })
         })
-        .then(r => r.json())
+        .then(async r => {
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok || data.code) {
+                const msg = (data.message && String(data.message)) || 'Search could not complete. Refresh the page and try again.';
+                throw new Error(msg);
+            }
+            return data;
+        })
         .then(data => {
             isLoading = false;
             track('search', { query, results_count: data.total || 0 });
             renderResults(data.results || []);
         })
-        .catch(() => {
+        .catch((err) => {
             isLoading = false;
-            results.innerHTML = '<div class="ss-empty">Something went wrong. Try again.</div>';
+            const msg = err && err.message ? err.message : 'Something went wrong. Try again.';
+            results.innerHTML = '<div class="ss-empty">' + escapeHtml(msg) + '</div>';
         });
     }
 

@@ -34,7 +34,8 @@ class SmartSearch_Search {
         }
 
         $all_keywords = $this->typo_expand_via_synonyms($all_keywords);
-        
+        $all_keywords = $this->expand_plural_variants($all_keywords);
+
         // Build the search query
         $product_scores = $this->calculate_scores($all_keywords, $parsed);
         
@@ -143,45 +144,71 @@ class SmartSearch_Search {
     }
 
     /**
+     * Add simple singular/plural variants so "button" matches indexed "buttons".
+     *
+     * @param array<int, string> $keywords
+     * @return array<int, string>
+     */
+    private function expand_plural_variants(array $keywords) {
+        $extra = [];
+        foreach ($keywords as $kw) {
+            $kw = (string) $kw;
+            $len = mb_strlen($kw);
+            if ($len > 4 && mb_substr($kw, -2) === 'es') {
+                $extra[] = mb_substr($kw, 0, -2);
+            } elseif ($len > 3 && mb_substr($kw, -1) === 's') {
+                $extra[] = mb_substr($kw, 0, -1);
+            }
+        }
+
+        return array_values(array_unique(array_merge($keywords, $extra)));
+    }
+
+    /**
      * Get filtered products with details
      *
      * @param int $max_return Max products to return (widget uses ~8; shop may use 300).
      */
     private function get_filtered_products($product_scores, $parsed, $max_return) {
         if (empty($product_scores)) {
-            return $this->get_fallback_products(min($max_return, 24));
+            $fb_keywords = array_merge(
+                (array) ($parsed['keywords'] ?? []),
+                (array) ($parsed['colors'] ?? []),
+                (array) ($parsed['occasions'] ?? [])
+            );
+            $fb_keywords = array_values(array_unique(array_filter(array_map('strval', $fb_keywords))));
+            $from_sql = $this->get_keyword_sql_fallback_ids($fb_keywords, $parsed);
+            if (!empty($from_sql)) {
+                $product_scores = array_fill_keys($from_sql, 1.0);
+            } else {
+                return $this->get_fallback_products(min($max_return, 24), $parsed);
+            }
         }
-        
+
         $product_ids = array_keys($product_scores);
-        
-        // Build WC query args
+
+        // Build WC query args (price range is applied in PHP — wc_get_products "price" is not a reliable min/max range).
         $args = [
             'status' => 'publish',
             'include' => $product_ids,
             'limit' => min(500, max(count($product_ids), $max_return * 2)),
-            'stock_status' => 'instock',
         ];
-        
-        // Price filters
-        if ($parsed['price_max']) {
-            $args['price'] = [0, $parsed['price_max']];
-        }
-        if ($parsed['price_min']) {
-            if (isset($args['price'])) {
-                $args['price'][0] = $parsed['price_min'];
-            } else {
-                $args['price'] = [$parsed['price_min'], PHP_FLOAT_MAX];
-            }
-        }
-        
+
         $products = wc_get_products($args);
         
         // Format and sort by score
         $formatted = [];
         foreach ($products as $product) {
+            if (!$this->product_passes_catalog_rules($product)) {
+                continue;
+            }
+            if (!$this->product_matches_price_range($product, $parsed)) {
+                continue;
+            }
+
             $pid = $product->get_id();
             $score = $product_scores[$pid] ?? 0;
-            
+
             // Boost score based on additional matches
             $score = $this->apply_boosts($product, $parsed, $score);
             
@@ -204,7 +231,79 @@ class SmartSearch_Search {
         
         return array_slice($formatted, 0, min(500, (int) $max_return));
     }
-    
+
+    /**
+     * When the keyword index has no hits, find product IDs from titles/content (same DB WooCommerce uses).
+     *
+     * @param array<int, string> $keywords
+     * @return array<int, int>
+     */
+    private function get_keyword_sql_fallback_ids(array $keywords, array $parsed) {
+        global $wpdb;
+
+        $keywords = array_values(array_unique(array_filter(array_map(function ($w) {
+            $w = mb_strtolower(preg_replace('/[^\p{L}\p{N}\-]/u', '', (string) $w));
+            return mb_strlen($w) >= 2 ? $w : '';
+        }, $keywords))));
+
+        if (empty($keywords)) {
+            return [];
+        }
+
+        $where = ["p.post_type = 'product'", "p.post_status = 'publish'"];
+        $params = [];
+
+        foreach ($keywords as $kw) {
+            $like = '%' . $wpdb->esc_like($kw) . '%';
+            $where[] = '(LOWER(p.post_title) LIKE %s OR LOWER(p.post_excerpt) LIKE %s OR LOWER(p.post_content) LIKE %s)';
+            $params[] = $like;
+            $params[] = $like;
+            $params[] = $like;
+        }
+
+        $sql = 'SELECT DISTINCT p.ID FROM ' . $wpdb->posts . ' p WHERE ' . implode(' AND ', $where)
+            . ' ORDER BY p.post_modified DESC LIMIT 200';
+        $prepared = $wpdb->prepare($sql, $params);
+        $ids = $wpdb->get_col($prepared);
+
+        return array_map('intval', $ids ?: []);
+    }
+
+    /**
+     * Effective catalog price for filtering (variable products use minimum variation price).
+     */
+    private function get_product_effective_price(\WC_Product $product) {
+        if ($product->is_type('variable')) {
+            $min = $product->get_variation_price('min', true);
+            return $min !== '' ? floatval(wc_format_decimal($min)) : 0.0;
+        }
+
+        return floatval(wc_format_decimal($product->get_price()));
+    }
+
+    private function product_matches_price_range(\WC_Product $product, array $parsed) {
+        $price = $this->get_product_effective_price($product);
+        if (!empty($parsed['price_min']) && $price < (float) $parsed['price_min']) {
+            return false;
+        }
+        if (!empty($parsed['price_max']) && $price > 0 && $price > (float) $parsed['price_max']) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function product_passes_catalog_rules(\WC_Product $product) {
+        if (!$product->is_visible()) {
+            return false;
+        }
+        if (get_option('woocommerce_hide_out_of_stock_items') === 'yes' && !$product->is_in_stock()) {
+            return false;
+        }
+
+        return true;
+    }
+
     /**
      * Apply score boosts based on parsed intent
      */
@@ -266,17 +365,23 @@ class SmartSearch_Search {
     /**
      * Fallback when no matches found
      */
-    private function get_fallback_products($limit) {
+    private function get_fallback_products($limit, array $parsed = []) {
         $products = wc_get_products([
             'status' => 'publish',
-            'limit' => $limit,
-            'stock_status' => 'instock',
+            'limit' => min(100, $limit * 4),
             'orderby' => 'date',
             'order' => 'DESC',
         ]);
-        
+
         $formatted = [];
         foreach ($products as $product) {
+            if (!$this->product_passes_catalog_rules($product)) {
+                continue;
+            }
+            if (!empty($parsed) && !$this->product_matches_price_range($product, $parsed)) {
+                continue;
+            }
+
             $formatted[] = [
                 'id' => $product->get_id(),
                 'name' => $product->get_name(),
@@ -288,7 +393,7 @@ class SmartSearch_Search {
                 'score' => 0,
             ];
         }
-        
-        return $formatted;
+
+        return array_slice($formatted, 0, (int) $limit);
     }
 }
