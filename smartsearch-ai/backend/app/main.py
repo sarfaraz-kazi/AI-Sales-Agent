@@ -64,10 +64,15 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS
+# CORS — wildcard by default; restrict via CORS_ORIGINS env var in production
+_cors_origins = (
+    [o.strip() for o in settings.cors_origins.split(",")]
+    if settings.cors_origins.strip() != "*"
+    else ["*"]
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

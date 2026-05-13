@@ -28,13 +28,13 @@ This document explains **how to run** both products from this repository:
 
 # Part A — SmartSearch AI Lite
 
-Lite lives in the folder: **`smartsearch-ai-lite/`**
+Lite lives in the folder: **`smartsearch-lite/`**
 
 ## A1. Install the plugin in WordPress
 
-1. Copy the entire **`smartsearch-ai-lite`** directory into your WordPress plugins folder:
-   - Path: `wp-content/plugins/smartsearch-ai-lite/`
-   - After copy you should have: `wp-content/plugins/smartsearch-ai-lite/smartsearch-ai.php`
+1. Copy the entire **`smartsearch-lite`** directory into your WordPress plugins folder:
+   - Path: `wp-content/plugins/smartsearch-lite/`
+   - After copy you should have: `wp-content/plugins/smartsearch-lite/smartsearch-ai.php`
 
 2. In **WordPress Admin → Plugins**, activate **“SmartSearch AI Lite for WooCommerce”**.
 
@@ -318,7 +318,7 @@ PYTHONPATH=. pytest tests/ -q
 ```
 AI-Sales-Agent/
 ├── SMARTSEARCH_COMPLETE_SETUP.md    ← this file
-├── smartsearch-ai-lite/             ← Lite plugin (copy to wp-content/plugins/)
+├── smartsearch-lite/             ← Lite plugin (copy to wp-content/plugins/)
 ├── smartsearch-ai/
 │   ├── backend/                     ← Python FastAPI (docker compose here)
 │   ├── wordpress-plugin/smartsearch-ai/   ← Premium plugin

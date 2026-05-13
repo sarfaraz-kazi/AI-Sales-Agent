@@ -1,10 +1,12 @@
 <?php
 /**
- * Plugin Name: SmartSearch AI Lite for WooCommerce
- * Plugin URI: https://yoursite.com/smartsearch-lite
+ * Plugin Name: SmartSearch Lite for WooCommerce
+ * Plugin URI: https://plugatiq.com
  * Description: On-store smart product search (keyword index + synonyms). Upgrade to SmartSearch AI Pro for semantic / hosted AI search.
- * Version: 1.0.1
- * Author: Your Name
+ * Version: 1.0.0
+ * Text Domain: smartsearch-lite
+ * Author: Plugatiq
+ * Author URI: https://plugatiq.com
  * Requires at least: 6.0
  * Requires PHP: 8.0
  * Requires Plugins: woocommerce
@@ -30,9 +32,11 @@ add_action('before_woocommerce_init', function () {
     }
 });
 
-define('SMARTSEARCH_VERSION', '1.0.1');
+define('SMARTSEARCH_VERSION', '1.0.2');
 define('SMARTSEARCH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SMARTSEARCH_PLUGIN_URL', plugin_dir_url(__FILE__));
+
+require_once SMARTSEARCH_PLUGIN_DIR . 'includes/functions.php';
 
 /**
  * Main plugin class
@@ -67,6 +71,7 @@ final class SmartSearch_AI {
     
     private function includes() {
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-rest-security.php';
+        require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-license.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-parser.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-search.php';
         require_once SMARTSEARCH_PLUGIN_DIR . 'includes/class-indexer.php';
@@ -87,6 +92,7 @@ final class SmartSearch_AI {
             return;
         }
         
+        new SmartSearch_License();
         new SmartSearch_Admin();
         new SmartSearch_Indexer();
         new SmartSearch_Widget();
@@ -201,13 +207,18 @@ final class SmartSearch_AI {
         if (!wp_next_scheduled('smartsearch_daily_index')) {
             wp_schedule_event(strtotime('tomorrow 3:00am'), 'daily', 'smartsearch_daily_index');
         }
-        
+
+        if (!wp_next_scheduled('smartsearch_license_periodic_check')) {
+            wp_schedule_event(time() + WEEK_IN_SECONDS, 'weekly', 'smartsearch_license_periodic_check');
+        }
+
         flush_rewrite_rules();
     }
     
     public function deactivate() {
         wp_clear_scheduled_hook('smartsearch_build_index');
         wp_clear_scheduled_hook('smartsearch_daily_index');
+        wp_clear_scheduled_hook('smartsearch_license_periodic_check');
         flush_rewrite_rules();
     }
     

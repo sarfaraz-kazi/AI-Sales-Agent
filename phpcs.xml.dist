@@ -3,7 +3,7 @@
     <description>WordPress coding standards for SmartSearch plugins</description>
 
     <file>smartsearch-ai/wordpress-plugin/smartsearch-ai</file>
-    <file>smartsearch-ai-lite</file>
+    <file>smartsearch-lite</file>
 
     <exclude-pattern>*/vendor/*</exclude-pattern>
     <exclude-pattern>*/node_modules/*</exclude-pattern>

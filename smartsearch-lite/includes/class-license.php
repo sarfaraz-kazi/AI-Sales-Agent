@@ -1,0 +1,225 @@
+<?php
+/**
+ * License activation and status management for SmartSearch AI Lite.
+ *
+ * Calls the remote license server to activate/deactivate/recheck a key.
+ * The verify URL is filterable via 'smartsearch_license_verify_url'.
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+class SmartSearch_License {
+
+	const OPTION_KEY    = 'smartsearch_license_key';
+	const OPTION_STATUS = 'smartsearch_license_status';
+	const OPTION_EXPIRY = 'smartsearch_license_expires';
+	const OPTION_PLAN   = 'smartsearch_license_plan';
+
+	const STATUS_ACTIVE   = 'active';
+	const STATUS_INVALID  = 'invalid';
+	const STATUS_EXPIRED  = 'expired';
+	const STATUS_INACTIVE = 'inactive';
+
+	/** @var string Remote license validation endpoint. */
+	private string $verify_url;
+
+	public function __construct() {
+		$this->verify_url = (string) apply_filters(
+			'smartsearch_license_verify_url',
+			'https://plugatiq.com/wp-json/smartsearch-license/v1/validate'
+		);
+
+		add_action( 'wp_ajax_smartsearch_activate_license',   [ $this, 'ajax_activate' ] );
+		add_action( 'wp_ajax_smartsearch_deactivate_license', [ $this, 'ajax_deactivate' ] );
+		add_action( 'smartsearch_license_periodic_check',     [ $this, 'periodic_recheck' ] );
+	}
+
+	// -------------------------------------------------------------------------
+	// Static helpers — safe to call from anywhere without an instance.
+	// -------------------------------------------------------------------------
+
+	public static function get_key(): string {
+		return (string) get_option( self::OPTION_KEY, '' );
+	}
+
+	public static function get_status(): string {
+		return (string) get_option( self::OPTION_STATUS, self::STATUS_INACTIVE );
+	}
+
+	public static function is_active(): bool {
+		return self::get_status() === self::STATUS_ACTIVE;
+	}
+
+	public static function get_expiry(): string {
+		return (string) get_option( self::OPTION_EXPIRY, '' );
+	}
+
+	public static function get_plan(): string {
+		return (string) get_option( self::OPTION_PLAN, '' );
+	}
+
+	/** Returns the key with all but last 4 chars masked: sk_live_••••••••WXYZ */
+	public static function masked_key(): string {
+		$key = self::get_key();
+		if ( mb_strlen( $key ) <= 4 ) {
+			return str_repeat( '•', mb_strlen( $key ) );
+		}
+		return str_repeat( '•', mb_strlen( $key ) - 4 ) . mb_substr( $key, - 4 );
+	}
+
+	// -------------------------------------------------------------------------
+	// Core activate / deactivate
+	// -------------------------------------------------------------------------
+
+	/**
+	 * Activate a license key for this site.
+	 *
+	 * @return array{ success: bool, message: string, expires_at?: string, plan?: string }
+	 */
+	public function activate( string $key ): array {
+		$key = sanitize_text_field( trim( $key ) );
+
+		if ( empty( $key ) ) {
+			return [ 'success' => false, 'message' => __( 'Please enter a license key.', 'smartsearch-lite' ) ];
+		}
+
+		$response = wp_remote_post(
+			$this->verify_url,
+			[
+				'timeout'    => 20,
+				'user-agent' => 'SmartSearch-Lite/' . SMARTSEARCH_VERSION . '; ' . home_url( '/' ),
+				'body'       => [
+					'license_key' => $key,
+					'site_url'    => home_url( '/' ),
+					'action'      => 'activate',
+					'plugin'      => 'smartsearch-lite',
+					'version'     => SMARTSEARCH_VERSION,
+				],
+			]
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return [
+				'success' => false,
+				'message' => __( 'Could not reach the license server. Please check your internet connection and try again.', 'smartsearch-lite' ),
+			];
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( ! is_array( $body ) ) {
+			return [ 'success' => false, 'message' => __( 'Unexpected response from license server.', 'smartsearch-lite' ) ];
+		}
+
+		if ( ! empty( $body['valid'] ) ) {
+			update_option( self::OPTION_KEY,    $key );
+			update_option( self::OPTION_STATUS, self::STATUS_ACTIVE );
+			update_option( self::OPTION_EXPIRY, sanitize_text_field( $body['expires_at'] ?? '' ) );
+			update_option( self::OPTION_PLAN,   sanitize_text_field( $body['plan'] ?? '' ) );
+
+			return [
+				'success'    => true,
+				'message'    => __( 'License activated successfully!', 'smartsearch-lite' ),
+				'expires_at' => $body['expires_at'] ?? '',
+				'plan'       => $body['plan'] ?? '',
+			];
+		}
+
+		// Activation failed — store key so the field re-populates, mark invalid.
+		update_option( self::OPTION_KEY,    $key );
+		update_option( self::OPTION_STATUS, self::STATUS_INVALID );
+		update_option( self::OPTION_EXPIRY, '' );
+		update_option( self::OPTION_PLAN,   '' );
+
+		$error_msg = isset( $body['message'] )
+			? sanitize_text_field( $body['message'] )
+			: __( 'License key is invalid or already active on another site.', 'smartsearch-lite' );
+
+		return [ 'success' => false, 'message' => $error_msg ];
+	}
+
+	/**
+	 * Deactivate the stored license key for this site.
+	 *
+	 * @return array{ success: bool, message: string }
+	 */
+	public function deactivate(): array {
+		$key = self::get_key();
+
+		if ( ! empty( $key ) ) {
+			// Non-blocking — we don't need to wait for the server response.
+			wp_remote_post(
+				$this->verify_url,
+				[
+					'timeout'    => 10,
+					'blocking'   => false,
+					'user-agent' => 'SmartSearch-Lite/' . SMARTSEARCH_VERSION . '; ' . home_url( '/' ),
+					'body'       => [
+						'license_key' => $key,
+						'site_url'    => home_url( '/' ),
+						'action'      => 'deactivate',
+						'plugin'      => 'smartsearch-lite',
+					],
+				]
+			);
+		}
+
+		update_option( self::OPTION_STATUS, self::STATUS_INACTIVE );
+		update_option( self::OPTION_EXPIRY, '' );
+		update_option( self::OPTION_PLAN,   '' );
+		// Intentionally keep the key so the user can re-activate without re-typing it.
+
+		return [ 'success' => true, 'message' => __( 'License deactivated.', 'smartsearch-lite' ) ];
+	}
+
+	/**
+	 * Periodic license recheck — hooked to weekly WP-Cron event.
+	 * Silently updates status; does not send admin notices.
+	 */
+	public function periodic_recheck(): void {
+		$key = self::get_key();
+		if ( empty( $key ) || self::get_status() === self::STATUS_INACTIVE ) {
+			return;
+		}
+
+		$result = $this->activate( $key );
+		if ( ! $result['success'] ) {
+			update_option( self::OPTION_STATUS, self::STATUS_INVALID );
+		}
+	}
+
+	// -------------------------------------------------------------------------
+	// AJAX endpoints
+	// -------------------------------------------------------------------------
+
+	public function ajax_activate(): void {
+		check_ajax_referer( 'smartsearch_admin', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error( [ 'message' => __( 'Unauthorized.', 'smartsearch-lite' ) ] );
+		}
+
+		$key    = sanitize_text_field( wp_unslash( $_POST['license_key'] ?? '' ) );
+		$result = $this->activate( $key );
+
+		if ( $result['success'] ) {
+			wp_send_json_success( $result );
+		} else {
+			wp_send_json_error( $result );
+		}
+	}
+
+	public function ajax_deactivate(): void {
+		check_ajax_referer( 'smartsearch_admin', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error( [ 'message' => __( 'Unauthorized.', 'smartsearch-lite' ) ] );
+		}
+
+		$result = $this->deactivate();
+		wp_send_json_success( $result );
+	}
+}

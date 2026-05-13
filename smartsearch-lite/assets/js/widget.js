@@ -11,6 +11,37 @@
         return 'ss_' + Math.random().toString(36).substr(2, 9);
     }
 
+    function escapeHtml(t) {
+        if (t == null || t === '') {
+            return '';
+        }
+        const d = document.createElement('div');
+        d.textContent = String(t);
+        return d.innerHTML;
+    }
+
+    function getQuickChipLabels() {
+        var chips = config.quickChips;
+        if (Array.isArray(chips) && chips.length) {
+            return chips.map(function (x) {
+                return String(x).trim();
+            }).filter(Boolean);
+        }
+        var cur = config.currency != null ? String(config.currency) : '₹';
+        return ['Under ' + cur + '1000', 'New arrivals', 'On sale'];
+    }
+
+    function buildQuickChipsHtml() {
+        var labels = getQuickChipLabels();
+        if (!labels.length) {
+            return { html: '', show: false };
+        }
+        var html = labels.map(function (label) {
+            return '<button type="button" class="ss-chip">' + label + '</button>';
+        }).join('');
+        return { html: html, show: true };
+    }
+
     function init() {
         injectStyles();
         createWidget();
@@ -200,23 +231,25 @@
     function createWidget() {
         const widget = document.createElement('div');
         widget.id = 'smartsearch-widget';
+        const chips = buildQuickChipsHtml();
+        const suggStyle = chips.show ? 'display:flex' : 'display:none';
+        const titleSafe = escapeHtml(config.title);
+        const placeholderSafe = escapeHtml(config.placeholder);
         widget.innerHTML = `
             <button class="ss-fab" aria-label="Search">
                 <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 0 0 1.48-5.34c-.47-2.78-2.79-5-5.59-5.34a6.505 6.505 0 0 0-7.27 7.27c.34 2.8 2.56 5.12 5.34 5.59a6.5 6.5 0 0 0 5.34-1.48l.27.28v.79l4.25 4.25c.41.41 1.08.41 1.49 0 .41-.41.41-1.08 0-1.49L15.5 14zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
             </button>
             <div class="ss-panel">
                 <div class="ss-header">
-                    <h3>${config.title}</h3>
-                    <button class="ss-close">
+                    <h3>${titleSafe}</h3>
+                    <button type="button" class="ss-close">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
                     </button>
                 </div>
                 <div class="ss-body">
-                    <input type="text" class="ss-input" placeholder="${config.placeholder}">
-                    <div class="ss-suggestions">
-                        <button class="ss-chip">Under ${config.currency}1000</button>
-                        <button class="ss-chip">New arrivals</button>
-                        <button class="ss-chip">On sale</button>
+                    <input type="text" class="ss-input" placeholder="${placeholderSafe}">
+                    <div class="ss-suggestions" style="${suggStyle}">
+                        ${chips.html}
                     </div>
                     <div class="ss-results"></div>
                 </div>
@@ -295,12 +328,15 @@
         const results = document.querySelector('.ss-results');
         results.innerHTML = '<div class="ss-loading"><div class="ss-spinner"></div>Searching...</div>';
 
-        fetch(config.restUrl + 'search', {
+        const isPro    = config.mode === 'pro';
+        const url      = isPro ? config.apiUrl + 'search' : config.restUrl + 'search';
+        const headers  = isPro
+            ? { 'Content-Type': 'application/json', 'X-API-Key': config.apiKey }
+            : { 'Content-Type': 'application/json', 'X-WP-Nonce': config.nonce };
+
+        fetch(url, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-WP-Nonce': config.nonce
-            },
+            headers,
             body: JSON.stringify({ query, limit: 8 })
         })
         .then(async r => {
@@ -313,7 +349,8 @@
         })
         .then(data => {
             isLoading = false;
-            track('search', { query, results_count: data.total || 0 });
+            const total = data.total != null ? data.total : (data.results || []).length;
+            track('search', { query, results_count: total });
             renderResults(data.results || []);
         })
         .catch((err) => {
@@ -355,27 +392,28 @@
     }
 
     function track(event, data = {}) {
-        const body = JSON.stringify({ event, session_id: sessionId, ...data });
-        fetch(config.restUrl + 'track', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-WP-Nonce': config.nonce,
-            },
-            body,
-            keepalive: true,
-            credentials: 'same-origin',
-        }).catch(() => {});
+        const body  = JSON.stringify({ event, session_id: sessionId, ...data });
+        const isPro = config.mode === 'pro';
+        if (isPro && config.apiUrl && config.apiKey) {
+            fetch(config.apiUrl + 'track', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-API-Key': config.apiKey },
+                body,
+                keepalive: true,
+            }).catch(() => {});
+        } else {
+            fetch(config.restUrl + 'track', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': config.nonce },
+                body,
+                keepalive: true,
+                credentials: 'same-origin',
+            }).catch(() => {});
+        }
     }
 
     function formatNum(n) {
         return parseFloat(n).toLocaleString('en-IN');
-    }
-
-    function escapeHtml(t) {
-        const d = document.createElement('div');
-        d.textContent = t;
-        return d.innerHTML;
     }
 
     if (document.readyState === 'loading') {

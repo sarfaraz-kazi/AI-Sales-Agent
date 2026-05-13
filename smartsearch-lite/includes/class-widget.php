@@ -51,16 +51,28 @@ class SmartSearch_Widget {
             true
         );
         
-        wp_localize_script('smartsearch-widget', 'SmartSearchConfig', [
-            'restUrl' => rest_url('smartsearch/v1/'),
-            'nonce' => wp_create_nonce('wp_rest'),
-            'ajaxUrl' => admin_url('admin-ajax.php'),
-            'position' => get_option('smartsearch_position', 'bottom-right'),
-            'color' => get_option('smartsearch_color', '#6B4EFF'),
-            'title' => get_option('smartsearch_title', 'Find Products'),
-            'placeholder' => get_option('smartsearch_placeholder', "Describe what you're looking for..."),
-            'currency' => get_woocommerce_currency_symbol(),
-        ]);
+        $pro_url = (string) get_option( 'smartsearch_pro_api_url', '' );
+        $pro_key = (string) get_option( 'smartsearch_pro_api_key', '' );
+        $use_pro = SmartSearch_License::is_active() && ! empty( $pro_url ) && ! empty( $pro_key );
+
+        $script_config = [
+            'mode'        => $use_pro ? 'pro' : 'lite',
+            'restUrl'     => rest_url( 'smartsearch/v1/' ),
+            'nonce'       => wp_create_nonce( 'wp_rest' ),
+            'position'    => get_option( 'smartsearch_position', 'bottom-right' ),
+            'color'       => get_option( 'smartsearch_color', '#6B4EFF' ),
+            'title'       => get_option( 'smartsearch_title', 'Find Products' ),
+            'placeholder' => get_option( 'smartsearch_placeholder', "Describe what you're looking for..." ),
+            'currency'    => get_woocommerce_currency_symbol(),
+            'quickChips'  => smartsearch_lite_get_quick_chips(),
+        ];
+
+        if ( $use_pro ) {
+            $script_config['apiUrl'] = trailingslashit( $pro_url );
+            $script_config['apiKey'] = $pro_key;
+        }
+
+        wp_localize_script( 'smartsearch-widget', 'SmartSearchConfig', $script_config );
     }
     
     public function render_widget() {

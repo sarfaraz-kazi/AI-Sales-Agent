@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     
     # API
     api_prefix: str = "/v1"
-    cors_origins: list = ["*"]
+    # Production: set CORS_ORIGINS=https://store1.com,https://store2.com
+    cors_origins: str = "*"
     
     # Rate limiting
     default_rate_limit: int = 1000  # queries per month

@@ -25,11 +25,29 @@ if (!defined('ABSPATH')) {
 define('SMARTSEARCH_VERSION', '1.0.0');
 define('SMARTSEARCH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SMARTSEARCH_PLUGIN_URL', plugin_dir_url(__FILE__));
-define('SMARTSEARCH_API_URL', 'https://api.yourserver.com/v1/'); // Change this to your FastAPI base (must end with /v1/)
+define('SMARTSEARCH_API_URL', 'https://api.yourserver.com/v1/'); // TODO: Change to your FastAPI server URL (must end with /v1/)
 
 // Optional licensing:
 // define('SMARTSEARCH_LICENSE_API_URL', 'https://license.yourserver.com/v1/validate');
 // define('SMARTSEARCH_LICENSE_HMAC_SECRET', 'shared-secret-for-signature-verification');
+
+/**
+ * Warn admin if SMARTSEARCH_API_URL is still the placeholder value.
+ */
+add_action('admin_notices', function () {
+    if (!current_user_can('manage_woocommerce')) {
+        return;
+    }
+    if (strpos(SMARTSEARCH_API_URL, 'yourserver.com') !== false) {
+        $file = plugin_dir_path(__FILE__) . 'smartsearch-ai.php';
+        echo '<div class="notice notice-error"><p>'
+            . '<strong>SmartSearch AI:</strong> '
+            . esc_html__('The backend API URL is not configured. Open ', 'smartsearch-ai')
+            . '<code>' . esc_html($file) . '</code>'
+            . esc_html__(' and set SMARTSEARCH_API_URL to your FastAPI server address before the plugin will work.', 'smartsearch-ai')
+            . '</p></div>';
+    }
+});
 
 /**
  * Check if WooCommerce is active
