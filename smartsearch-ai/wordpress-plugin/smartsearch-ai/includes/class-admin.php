@@ -143,16 +143,16 @@ class SmartSearch_Admin {
         
         wp_enqueue_style(
             'smartsearch-admin',
-            SMARTSEARCH_PLUGIN_URL . 'assets/css/admin.css',
+            SMARTSEARCH_PRO_PLUGIN_URL . 'assets/css/admin.css',
             [],
-            SMARTSEARCH_VERSION
+            SMARTSEARCH_PRO_VERSION
         );
         
         wp_enqueue_script(
             'smartsearch-admin',
-            SMARTSEARCH_PLUGIN_URL . 'assets/js/admin.js',
+            SMARTSEARCH_PRO_PLUGIN_URL . 'assets/js/admin.js',
             ['jquery', 'wp-color-picker'],
-            SMARTSEARCH_VERSION,
+            SMARTSEARCH_PRO_VERSION,
             true
         );
         

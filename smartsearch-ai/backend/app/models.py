@@ -38,6 +38,7 @@ class AnalyticsEvent(Base):
     page_url = Column(Text)
     position = Column(Integer)
     duration_seconds = Column(Integer)
+    ab_variant = Column(String(10))   # 'test' | 'control' | NULL (A/B attribution)
     created_at = Column(DateTime, server_default=func.now(), index=True)
 
 

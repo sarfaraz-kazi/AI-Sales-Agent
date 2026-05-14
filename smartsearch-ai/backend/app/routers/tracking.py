@@ -20,6 +20,7 @@ class TrackingEvent(BaseModel):
     query: Optional[str] = None
     position: Optional[int] = None
     duration_seconds: Optional[int] = None
+    ab_variant: Optional[str] = None  # 'test' | 'control' — set by widget when A/B is active
 
 
 @router.post("")
@@ -47,6 +48,7 @@ async def track_event(
         page_url=event.page,
         position=event.position,
         duration_seconds=event.duration_seconds,
+        ab_variant=event.ab_variant if event.ab_variant in ("test", "control") else None,
     )
     db.add(db_event)
     db.commit()

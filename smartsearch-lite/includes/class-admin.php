@@ -9,13 +9,118 @@ if (!defined('ABSPATH')) {
 
 class SmartSearch_Admin {
     
+    /** Lite synonym row cap — upgrade to Pro for unlimited pairs. */
+    const LITE_SYNONYM_LIMIT = 200;
+
     public function __construct() {
         add_action('admin_menu', [$this, 'add_menu']);
         add_action('admin_init', [$this, 'register_settings']);
+        add_action('admin_init', [$this, 'maybe_export_csv']);
         add_action('admin_enqueue_scripts', [$this, 'enqueue_scripts']);
+        add_action('admin_notices', [$this, 'maybe_show_license_notice']);
         add_action('wp_ajax_smartsearch_rebuild_index', [$this, 'ajax_rebuild_index']);
         add_action('wp_ajax_smartsearch_test_connection', [$this, 'ajax_test_connection']);
         add_action('wp_ajax_smartsearch_sync_products', [$this, 'ajax_sync_products']);
+
+        // Guard: warn before deactivating Lite while Pro add-on is active.
+        if (defined('SMARTSEARCH_PRO_LOADED')) {
+            add_action('admin_footer-plugins.php', [$this, 'render_deactivation_guard']);
+        }
+    }
+
+    /**
+     * Admin notice on all SmartSearch pages:
+     * - When Pro plugin is installed but no license has been activated.
+     * - When Pro API URL/key are saved but the Pro plugin is not active.
+     */
+    public function maybe_show_license_notice() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            return;
+        }
+        $screen = get_current_screen();
+        if ( ! $screen || strpos( $screen->id, 'smartsearch' ) === false ) {
+            return;
+        }
+
+        $pro_plugin_active = defined( 'SMARTSEARCH_PRO_LOADED' );
+        $licensed          = SmartSearch_License::is_active();
+
+        // Pro plugin is active but no license has been activated.
+        if ( $pro_plugin_active && ! $licensed ) {
+            $activate_url = admin_url( 'admin.php?page=smartsearch-pro' );
+            echo '<div class="notice notice-warning"><p>'
+                . '<strong>' . esc_html__( 'SmartSearch AI Pro is installed but your license is not active.', 'smartsearch-lite' ) . '</strong> '
+                . esc_html__( 'Analytics is limited to the last 100 events and synonyms are capped at 50 custom pairs.', 'smartsearch-lite' )
+                . ' <a href="' . esc_url( $activate_url ) . '">' . esc_html__( 'Activate your license →', 'smartsearch-lite' ) . '</a>'
+                . '</p></div>';
+        }
+    }
+
+    /**
+     * CSV export — fires on admin_init, exits with download when requested.
+     * Requires Pro license + valid nonce. Exports all records (no limit).
+     */
+    public function maybe_export_csv() {
+        if ( ! isset( $_GET['page'], $_GET['action'] )
+            || 'smartsearch-analytics' !== $_GET['page']
+            || 'export_csv' !== $_GET['action']
+        ) {
+            return;
+        }
+
+        if ( ! current_user_can( 'manage_woocommerce' )
+            || ! wp_verify_nonce( sanitize_key( $_GET['_wpnonce'] ?? '' ), 'smartsearch_export_csv' )
+        ) {
+            wp_die( esc_html__( 'Unauthorized.', 'smartsearch-lite' ) );
+        }
+
+        if ( ! SmartSearch_License::is_active() ) {
+            wp_die( esc_html__( 'A Pro license is required to export analytics.', 'smartsearch-lite' ) );
+        }
+
+        global $wpdb;
+        $table = $wpdb->prefix . 'smartsearch_events';
+
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is safe.
+        $rows = $wpdb->get_results(
+            "SELECT event_type, query, session_id, product_id, results_count, created_at FROM `{$table}` ORDER BY created_at DESC",
+            ARRAY_A
+        );
+
+        nocache_headers();
+        header( 'Content-Type: text/csv; charset=utf-8' );
+        header( 'Content-Disposition: attachment; filename="smartsearch-analytics-' . gmdate( 'Y-m-d' ) . '.csv"' );
+
+        $fp = fopen( 'php://output', 'w' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+        fputcsv( $fp, [ 'event_type', 'query', 'session_id', 'product_id', 'results_count', 'created_at' ] );
+        foreach ( $rows as $row ) {
+            fputcsv( $fp, array_values( $row ) );
+        }
+        fclose( $fp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+        exit;
+    }
+
+    /**
+     * Inline JS that intercepts the "Deactivate" link for Lite and shows a
+     * confirmation dialog when the Pro add-on is also active.
+     */
+    public function render_deactivation_guard() {
+        $lite_basename = plugin_basename(SMARTSEARCH_PLUGIN_DIR . 'smartsearch-lite.php');
+        ?>
+        <script>
+        (function(){
+            var row = document.querySelector('tr[data-slug="smartsearch-lite"]');
+            if (!row) { return; }
+            var link = row.querySelector('a[href*="action=deactivate"]');
+            if (!link) { return; }
+            link.addEventListener('click', function(e) {
+                var msg = <?php echo wp_json_encode( __( 'SmartSearch AI Pro is active and requires the Lite plugin. Please deactivate SmartSearch AI Pro first.', 'smartsearch-lite' ) ); ?>;
+                e.preventDefault();
+                alert(msg);
+            });
+        })();
+        </script>
+        <?php
     }
     
     public function add_menu() {
@@ -137,8 +242,10 @@ class SmartSearch_Admin {
     public function render_settings_page() {
         $indexer = new SmartSearch_Indexer();
         $stats   = $indexer->get_stats();
-        $is_pro  = SmartSearch_License::is_active();
-        $fresh   = (int) $stats['products_indexed'] === 0;
+        // Pro mode is unlocked either by an active license key OR by the Pro plugin being active.
+        $is_pro       = SmartSearch_License::is_active() || defined( 'SMARTSEARCH_PRO_LOADED' );
+        $pro_via_plugin = defined( 'SMARTSEARCH_PRO_LOADED' );
+        $fresh        = (int) $stats['products_indexed'] === 0;
         ?>
         <div class="wrap smartsearch-admin">
 
@@ -154,7 +261,12 @@ class SmartSearch_Admin {
                     </div>
                 </div>
                 <div class="ss-page-header-right">
-                    <?php if ( $is_pro ) : ?>
+                    <?php if ( $pro_via_plugin ) : ?>
+                        <span class="ss-badge ss-badge-pro">
+                            <span class="dashicons dashicons-superhero" aria-hidden="true"></span>
+                            <?php esc_html_e( 'Pro Plugin Active', 'smartsearch-lite' ); ?>
+                        </span>
+                    <?php elseif ( $is_pro ) : ?>
                         <span class="ss-badge ss-badge-pro">
                             <span class="dashicons dashicons-yes-alt" aria-hidden="true"></span>
                             <?php esc_html_e( 'Pro Active', 'smartsearch-lite' ); ?>
@@ -425,8 +537,45 @@ class SmartSearch_Admin {
 
                     </div>
                 </div>
+                <?php else :
+                    $pro_url        = (string) get_option( 'smartsearch_pro_api_url', '' );
+                    $pro_key        = (string) get_option( 'smartsearch_pro_api_key', '' );
+                    $has_api_config = ! empty( $pro_url ) && ! empty( $pro_key );
+                    // Mask the saved URL for display: show scheme + host only.
+                    $masked_url = '';
+                    if ( $has_api_config ) {
+                        $parsed      = wp_parse_url( $pro_url );
+                        $masked_url  = isset( $parsed['scheme'], $parsed['host'] )
+                            ? $parsed['scheme'] . '://' . $parsed['host'] . '/…'
+                            : $pro_url;
+                    }
+                ?>
+                <?php if ( $has_api_config ) : ?>
+                <!-- Pro API configured but plugin not active -->
+                <div class="ss-card ss-card-upsell" style="border-left: 4px solid #d63638;">
+                    <div class="ss-upsell-inner">
+                        <div class="ss-upsell-icon" style="color:#d63638;">
+                            <span class="dashicons dashicons-warning" aria-hidden="true"></span>
+                        </div>
+                        <div class="ss-upsell-text">
+                            <h3 style="color:#d63638;"><?php esc_html_e( 'Pro Plugin Not Active — Semantic Search Disabled', 'smartsearch-lite' ); ?></h3>
+                            <p>
+                                <?php esc_html_e( 'A Pro API URL and key are saved on this site, but the SmartSearch AI Pro plugin is not active. The widget is running in Lite (keyword) mode.', 'smartsearch-lite' ); ?>
+                            </p>
+                            <p>
+                                <strong><?php esc_html_e( 'Configured server:', 'smartsearch-lite' ); ?></strong>
+                                <code><?php echo esc_html( $masked_url ); ?></code>
+                            </p>
+                        </div>
+                        <div class="ss-upsell-action">
+                            <a href="<?php echo esc_url( admin_url( 'plugins.php' ) ); ?>" class="button button-primary">
+                                <?php esc_html_e( 'Activate Pro Plugin →', 'smartsearch-lite' ); ?>
+                            </a>
+                        </div>
+                    </div>
+                </div>
                 <?php else : ?>
-                <!-- Pro upsell -->
+                <!-- Generic Pro upsell -->
                 <div class="ss-card ss-card-upsell">
                     <div class="ss-upsell-inner">
                         <div class="ss-upsell-icon">
@@ -444,6 +593,7 @@ class SmartSearch_Admin {
                     </div>
                 </div>
                 <?php endif; ?>
+                <?php endif; ?>
 
                 <div class="ss-submit-bar">
                     <?php submit_button( null, 'primary', 'submit', false ); ?>
@@ -456,26 +606,64 @@ class SmartSearch_Admin {
     
     public function render_analytics_page() {
         global $wpdb;
-        $table  = $wpdb->prefix . 'smartsearch_events';
-        $cutoff = date( 'Y-m-d H:i:s', strtotime( '-30 days' ) );
 
-        $total_searches  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE event_type = 'search' AND created_at >= %s", $cutoff ) );
-        $total_clicks    = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE event_type = 'click' AND created_at >= %s", $cutoff ) );
-        $widget_opens    = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE event_type = 'widget_open' AND created_at >= %s", $cutoff ) );
-        $add_to_cart     = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE event_type = 'add_to_cart' AND created_at >= %s", $cutoff ) );
-        $zero_count      = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$table}` WHERE event_type = 'search' AND results_count = 0 AND created_at >= %s", $cutoff ) );
-        $ctr             = $total_searches > 0 ? round( ( $total_clicks / $total_searches ) * 100, 1 ) : 0;
-        $zero_rate       = $total_searches > 0 ? round( ( $zero_count / $total_searches ) * 100, 1 ) : 0;
+        $pro_licensed = SmartSearch_License::is_active();
+        $table        = $wpdb->prefix . 'smartsearch_events';
 
-        $top_queries = $wpdb->get_results( $wpdb->prepare(
-            "SELECT query, COUNT(*) AS cnt FROM `{$table}` WHERE event_type = 'search' AND query IS NOT NULL AND query != '' AND created_at >= %s GROUP BY query ORDER BY cnt DESC LIMIT 20",
-            $cutoff
-        ) );
+        // Lite: analyse only the most-recent 100 events.
+        // Pro: no limit — read every row.
+        $lite_cap = 100;
 
-        $zero_results = $wpdb->get_results( $wpdb->prepare(
-            "SELECT query, COUNT(*) AS cnt FROM `{$table}` WHERE event_type = 'search' AND results_count = 0 AND query IS NOT NULL AND query != '' AND created_at >= %s GROUP BY query ORDER BY cnt DESC LIMIT 20",
-            $cutoff
-        ) );
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table safe.
+        $total_in_db = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}`" );
+
+        if ( $pro_licensed ) {
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $events = $wpdb->get_results( "SELECT event_type, query, results_count FROM `{$table}` ORDER BY created_at DESC" );
+        } else {
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $events = $wpdb->get_results( "SELECT event_type, query, results_count FROM `{$table}` ORDER BY created_at DESC LIMIT {$lite_cap}" );
+        }
+
+        // Compute all stats in PHP from the loaded rows.
+        $total_searches  = 0;
+        $total_clicks    = 0;
+        $widget_opens    = 0;
+        $add_to_cart     = 0;
+        $zero_count      = 0;
+        $query_counts    = [];
+        $zero_q_counts   = [];
+
+        foreach ( $events as $e ) {
+            switch ( $e->event_type ) {
+                case 'search':
+                    $total_searches++;
+                    if ( ! empty( $e->query ) ) {
+                        $query_counts[ $e->query ] = ( $query_counts[ $e->query ] ?? 0 ) + 1;
+                    }
+                    if ( (int) $e->results_count === 0 ) {
+                        $zero_count++;
+                        if ( ! empty( $e->query ) ) {
+                            $zero_q_counts[ $e->query ] = ( $zero_q_counts[ $e->query ] ?? 0 ) + 1;
+                        }
+                    }
+                    break;
+                case 'click':        $total_clicks++; break;
+                case 'widget_open':  $widget_opens++; break;
+                case 'add_to_cart':  $add_to_cart++;  break;
+            }
+        }
+
+        $ctr       = $total_searches > 0 ? round( ( $total_clicks / $total_searches ) * 100, 1 ) : 0;
+        $zero_rate = $total_searches > 0 ? round( ( $zero_count / $total_searches ) * 100, 1 ) : 0;
+
+        arsort( $query_counts );
+        arsort( $zero_q_counts );
+        $top_limit    = 50;
+        $top_queries  = array_slice( $query_counts, 0, $top_limit, true );
+        $zero_results = array_slice( $zero_q_counts, 0, $top_limit, true );
+
+        $hidden_events = $pro_licensed ? 0 : max( 0, $total_in_db - $lite_cap );
         ?>
         <div class="wrap smartsearch-admin">
 
@@ -486,8 +674,34 @@ class SmartSearch_Admin {
                     </div>
                     <div>
                         <h1><?php esc_html_e( 'Analytics', 'smartsearch-lite' ); ?></h1>
-                        <p><?php esc_html_e( 'Last 30 days', 'smartsearch-lite' ); ?></p>
+                        <p>
+                            <?php if ( $pro_licensed ) : ?>
+                                <?php
+                                /* translators: %d = total events in database */
+                                echo esc_html( sprintf( _n( '%d event — full history', '%d events — full history', $total_in_db, 'smartsearch-lite' ), $total_in_db ) );
+                                ?>
+                            <?php else : ?>
+                                <?php
+                                /* translators: %d = records shown (cap) */
+                                echo esc_html( sprintf( __( 'Showing last %d events', 'smartsearch-lite' ), min( $lite_cap, $total_in_db ) ) );
+                                ?>
+                            <?php endif; ?>
+                        </p>
                     </div>
+                </div>
+                <div class="ss-page-header-right">
+                    <?php if ( $pro_licensed ) : ?>
+                    <a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin.php?page=smartsearch-analytics&action=export_csv' ), 'smartsearch_export_csv' ) ); ?>"
+                       class="button">
+                        <span class="dashicons dashicons-download" aria-hidden="true"></span>
+                        <?php esc_html_e( 'Export CSV', 'smartsearch-lite' ); ?>
+                    </a>
+                    <?php else : ?>
+                    <a href="<?php echo esc_url( admin_url( 'admin.php?page=smartsearch-pro' ) ); ?>" class="ss-analytics-lite-badge">
+                        <span class="dashicons dashicons-lock" aria-hidden="true"></span>
+                        <?php esc_html_e( 'Upgrade for unlimited records &amp; CSV export', 'smartsearch-lite' ); ?>
+                    </a>
+                    <?php endif; ?>
                 </div>
             </div>
 
@@ -500,7 +714,7 @@ class SmartSearch_Admin {
                     <div class="ss-stat-body">
                         <div class="ss-stat-value"><?php echo esc_html( number_format( $total_searches ) ); ?></div>
                         <div class="ss-stat-label"><?php esc_html_e( 'Searches', 'smartsearch-lite' ); ?></div>
-                        <div class="ss-stat-period"><?php esc_html_e( 'Last 30 days', 'smartsearch-lite' ); ?></div>
+                        <div class="ss-stat-period"><?php esc_html_e( 'In tracked records', 'smartsearch-lite' ); ?></div>
                     </div>
                 </div>
                 <div class="ss-stat-card">
@@ -520,7 +734,7 @@ class SmartSearch_Admin {
                     <div class="ss-stat-body">
                         <div class="ss-stat-value"><?php echo esc_html( number_format( $widget_opens ) ); ?></div>
                         <div class="ss-stat-label"><?php esc_html_e( 'Widget Opens', 'smartsearch-lite' ); ?></div>
-                        <div class="ss-stat-period"><?php esc_html_e( 'Last 30 days', 'smartsearch-lite' ); ?></div>
+                        <div class="ss-stat-period"><?php esc_html_e( 'In tracked records', 'smartsearch-lite' ); ?></div>
                     </div>
                 </div>
                 <div class="ss-stat-card">
@@ -551,7 +765,12 @@ class SmartSearch_Admin {
                     <div class="ss-table-card-header">
                         <span class="dashicons dashicons-search" aria-hidden="true"></span>
                         <h3><?php esc_html_e( 'Top Searches', 'smartsearch-lite' ); ?></h3>
-                        <span class="ss-table-count"><?php echo esc_html( count( $top_queries ) . ' queries' ); ?></span>
+                        <span class="ss-table-count">
+                            <?php echo esc_html( number_format( count( $top_queries ) ) ); ?>
+                            <?php if ( ! $pro_licensed ) : ?>
+                                <span class="ss-tbl-limit-badge"><?php esc_html_e( 'from last 100 events — Pro: unlimited', 'smartsearch-lite' ); ?></span>
+                            <?php endif; ?>
+                        </span>
                     </div>
                     <?php if ( $top_queries ) : ?>
                     <table class="ss-data-table">
@@ -563,11 +782,11 @@ class SmartSearch_Admin {
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ( $top_queries as $i => $q ) : ?>
+                            <?php $rank = 1; foreach ( $top_queries as $query => $cnt ) : ?>
                             <tr>
-                                <td class="ss-td-rank"><?php echo esc_html( $i + 1 ); ?></td>
-                                <td><?php echo esc_html( $q->query ); ?></td>
-                                <td><span class="ss-count-pill"><?php echo esc_html( $q->cnt ); ?></span></td>
+                                <td class="ss-td-rank"><?php echo esc_html( $rank++ ); ?></td>
+                                <td><?php echo esc_html( $query ); ?></td>
+                                <td><span class="ss-count-pill"><?php echo esc_html( $cnt ); ?></span></td>
                             </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -581,7 +800,7 @@ class SmartSearch_Admin {
                     <div class="ss-table-card-header">
                         <span class="dashicons dashicons-dismiss" aria-hidden="true" style="color:#dc2626;"></span>
                         <h3><?php esc_html_e( 'Zero Result Searches', 'smartsearch-lite' ); ?></h3>
-                        <span class="ss-table-count"><?php echo esc_html( count( $zero_results ) . ' queries' ); ?></span>
+                        <span class="ss-table-count"><?php echo esc_html( number_format( count( $zero_results ) ) ); ?></span>
                     </div>
                     <?php if ( $zero_results ) : ?>
                     <table class="ss-data-table">
@@ -593,11 +812,11 @@ class SmartSearch_Admin {
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ( $zero_results as $i => $q ) : ?>
+                            <?php $rank = 1; foreach ( $zero_results as $query => $cnt ) : ?>
                             <tr>
-                                <td class="ss-td-rank"><?php echo esc_html( $i + 1 ); ?></td>
-                                <td><?php echo esc_html( $q->query ); ?></td>
-                                <td><span class="ss-count-pill ss-count-pill-red"><?php echo esc_html( $q->cnt ); ?></span></td>
+                                <td class="ss-td-rank"><?php echo esc_html( $rank++ ); ?></td>
+                                <td><?php echo esc_html( $query ); ?></td>
+                                <td><span class="ss-count-pill ss-count-pill-red"><?php echo esc_html( $cnt ); ?></span></td>
                             </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -613,31 +832,75 @@ class SmartSearch_Admin {
                 <?php esc_html_e( 'Fix zero-result queries by adding products or creating synonyms under SmartSearch → Synonyms.', 'smartsearch-lite' ); ?>
             </p>
             <?php endif; ?>
+
+            <?php if ( ! $pro_licensed && $hidden_events > 0 ) : ?>
+            <!-- Analytics upsell (Lite) -->
+            <div class="ss-card ss-card-upsell" style="margin-top:16px;">
+                <div class="ss-upsell-inner">
+                    <div class="ss-upsell-icon">
+                        <span class="dashicons dashicons-chart-line" aria-hidden="true"></span>
+                    </div>
+                    <div class="ss-upsell-text">
+                        <h3><?php esc_html_e( 'Unlock full analytics with Pro', 'smartsearch-lite' ); ?></h3>
+                        <p>
+                            <?php
+                            echo esc_html( sprintf(
+                                /* translators: %d = number of hidden events */
+                                _n(
+                                    'You\'re seeing the latest 100 events. %d older event is hidden. Upgrade to Pro for unlimited history and CSV export.',
+                                    'You\'re seeing the latest 100 events. %d older events are hidden. Upgrade to Pro for unlimited history and CSV export.',
+                                    $hidden_events,
+                                    'smartsearch-lite'
+                                ),
+                                number_format( $hidden_events )
+                            ) );
+                            ?>
+                        </p>
+                    </div>
+                    <div class="ss-upsell-action">
+                        <a href="<?php echo esc_url( admin_url( 'admin.php?page=smartsearch-pro' ) ); ?>" class="button button-primary">
+                            <?php esc_html_e( 'Upgrade to Pro →', 'smartsearch-lite' ); ?>
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <?php endif; ?>
+
         </div>
         <?php
     }
     
     public function render_synonyms_page() {
         global $wpdb;
-        $table = $wpdb->prefix . 'smartsearch_synonyms';
+        $table        = $wpdb->prefix . 'smartsearch_synonyms';
+        $pro_licensed = SmartSearch_License::is_active();
 
-        if ( isset( $_POST['add_synonym'] ) && wp_verify_nonce( $_POST['_wpnonce'], 'smartsearch_synonym' ) ) {
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table from $wpdb->prefix.
+        $row_count = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM `' . esc_sql( $table ) . '`' );
+        $at_limit  = ! $pro_licensed && $row_count >= self::LITE_SYNONYM_LIMIT;
+
+        if ( ! $at_limit && isset( $_POST['add_synonym'] ) && wp_verify_nonce( sanitize_key( $_POST['_wpnonce'] ?? '' ), 'smartsearch_synonym' ) ) {
             $term    = sanitize_text_field( wp_unslash( $_POST['term'] ?? '' ) );
             $synonym = sanitize_text_field( wp_unslash( $_POST['synonym'] ?? '' ) );
             if ( $term && $synonym ) {
                 $wpdb->replace( $table, [ 'term' => mb_strtolower( $term ), 'synonym' => mb_strtolower( $synonym ) ] );
                 $wpdb->replace( $table, [ 'term' => mb_strtolower( $synonym ), 'synonym' => mb_strtolower( $term ) ] );
+                $row_count += 2;
                 echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Synonym pair added.', 'smartsearch-lite' ) . '</p></div>';
             }
         }
 
-        if ( isset( $_GET['delete'] ) && wp_verify_nonce( $_GET['_wpnonce'], 'delete_synonym' ) ) {
+        if ( isset( $_GET['delete'] ) && wp_verify_nonce( sanitize_key( $_GET['_wpnonce'] ?? '' ), 'delete_synonym' ) ) {
             $wpdb->delete( $table, [ 'id' => (int) $_GET['delete'] ] );
+            $row_count -= 2;
             echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Synonym deleted.', 'smartsearch-lite' ) . '</p></div>';
         }
 
-        $synonyms = $wpdb->get_results( "SELECT * FROM `{$table}` ORDER BY term ASC LIMIT 500" );
+        $display_limit = $pro_licensed ? 1000 : 500;
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $synonyms = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM `' . esc_sql( $table ) . '` ORDER BY term ASC LIMIT %d', $display_limit ) );
         $total    = count( $synonyms );
+        $pairs    = (int) round( $row_count / 2 );
         ?>
         <div class="wrap smartsearch-admin">
 
@@ -651,14 +914,50 @@ class SmartSearch_Admin {
                         <p>
                             <?php
                             /* translators: %d = number of synonym pairs */
-                            echo esc_html( sprintf( _n( '%d pair — bidirectional word associations', '%d pairs — bidirectional word associations', $total, 'smartsearch-lite' ), $total ) );
+                            echo esc_html( sprintf( _n( '%d pair — bidirectional word associations', '%d pairs — bidirectional word associations', $pairs, 'smartsearch-lite' ), $pairs ) );
+                            if ( ! $pro_licensed ) {
+                                echo ' &nbsp;<span style="color:#92400e;background:#fef3c7;border-radius:4px;padding:1px 7px;font-size:11px;">'
+                                    . esc_html( sprintf(
+                                        /* translators: %1$d = current rows, %2$d = max rows */
+                                        __( '%1$d / %2$d rows — upgrade for unlimited', 'smartsearch-lite' ),
+                                        $row_count,
+                                        self::LITE_SYNONYM_LIMIT
+                                    ) )
+                                    . '</span>';
+                            }
                             ?>
                         </p>
                     </div>
                 </div>
             </div>
 
-            <!-- Add new synonym -->
+            <!-- Add new synonym or locked upsell -->
+            <?php if ( $at_limit ) : ?>
+            <div class="ss-card ss-card-upsell">
+                <div class="ss-upsell-inner">
+                    <div class="ss-upsell-icon">
+                        <span class="dashicons dashicons-lock" aria-hidden="true"></span>
+                    </div>
+                    <div class="ss-upsell-text">
+                        <h3><?php esc_html_e( 'Synonym limit reached', 'smartsearch-lite' ); ?></h3>
+                        <p>
+                            <?php
+                            echo esc_html( sprintf(
+                                /* translators: %d = row limit */
+                                __( 'Lite allows up to %d synonym rows (~50 custom pairs). Upgrade to Pro for unlimited synonyms.', 'smartsearch-lite' ),
+                                self::LITE_SYNONYM_LIMIT
+                            ) );
+                            ?>
+                        </p>
+                    </div>
+                    <div class="ss-upsell-action">
+                        <a href="<?php echo esc_url( admin_url( 'admin.php?page=smartsearch-pro' ) ); ?>" class="button button-primary">
+                            <?php esc_html_e( 'Upgrade to Pro →', 'smartsearch-lite' ); ?>
+                        </a>
+                    </div>
+                </div>
+            </div>
+            <?php else : ?>
             <div class="ss-card">
                 <div class="ss-card-header">
                     <div class="ss-card-icon-wrap ss-icon-green">
@@ -689,9 +988,22 @@ class SmartSearch_Admin {
                             </button>
                         </div>
                         <p class="description"><?php esc_html_e( 'Both directions are saved automatically — you only need to add each pair once.', 'smartsearch-lite' ); ?></p>
+                        <?php if ( ! $pro_licensed ) : ?>
+                        <p class="description">
+                            <?php
+                            echo esc_html( sprintf(
+                                /* translators: %1$d = remaining, %2$d = limit */
+                                __( '%1$d rows remaining before the Lite limit of %2$d rows. Upgrade to Pro for unlimited.', 'smartsearch-lite' ),
+                                max( 0, self::LITE_SYNONYM_LIMIT - $row_count ),
+                                self::LITE_SYNONYM_LIMIT
+                            ) );
+                            ?>
+                        </p>
+                        <?php endif; ?>
                     </form>
                 </div>
             </div>
+            <?php endif; ?>
 
             <!-- Synonym list -->
             <div class="ss-table-card">

@@ -46,27 +46,30 @@ class SmartSearch_Widget {
         $ab_enabled = get_option('smartsearch_ab_enabled', '0');
         if ($ab_enabled === '1') {
             $ab_percentage = intval(get_option('smartsearch_ab_percentage', '100'));
-            
-            // Use cookie for consistent experience
+
             $cookie_name = 'smartsearch_ab_' . md5(site_url());
-            
+
             if (isset($_COOKIE[$cookie_name])) {
+                $this->ab_variant = $_COOKIE[$cookie_name] === '1' ? 'test' : 'control';
                 return $_COOKIE[$cookie_name] === '1';
             }
-            
-            // Determine if this visitor sees the widget
+
             $show = (mt_rand(1, 100) <= $ab_percentage);
-            
+            $this->ab_variant = $show ? 'test' : 'control';
+
             // Set cookie (30 days)
             setcookie($cookie_name, $show ? '1' : '0', time() + (30 * DAY_IN_SECONDS), '/');
-            
+
             if (!$show) {
                 return false;
             }
         }
-        
+
         return true;
     }
+
+    /** @var string A/B variant for this visitor: 'test' | 'control' | '' */
+    private $ab_variant = '';
     
     /**
      * Enqueue widget scripts
@@ -79,16 +82,16 @@ class SmartSearch_Widget {
         // Widget JS - loaded async to not block page
         wp_enqueue_script(
             'smartsearch-widget',
-            SMARTSEARCH_PLUGIN_URL . 'assets/js/widget.js',
+            SMARTSEARCH_PRO_PLUGIN_URL . 'assets/js/widget.js',
             [],
-            SMARTSEARCH_VERSION,
+            SMARTSEARCH_PRO_VERSION,
             true
         );
         
         // Pass configuration to widget
         wp_localize_script('smartsearch-widget', 'SmartSearchConfig', [
             'apiKey'      => get_option('smartsearch_api_key'),
-            'apiUrl'      => SMARTSEARCH_API_URL,
+            'apiUrl'      => SMARTSEARCH_PRO_API_URL,
             'position'    => get_option('smartsearch_position', 'bottom-right'),
             'color'       => get_option('smartsearch_color', '#6B4EFF'),
             'title'       => get_option('smartsearch_title', 'Find Products'),
@@ -98,6 +101,7 @@ class SmartSearch_Widget {
             'addToCartUrl' => wc_get_cart_url(),
             'ajaxUrl'     => admin_url('admin-ajax.php'),
             'nonce'       => wp_create_nonce('smartsearch_widget'),
+            'abVariant'   => $this->ab_variant, // 'test' | 'control' | '' — sent in every tracking call
         ]);
     }
     

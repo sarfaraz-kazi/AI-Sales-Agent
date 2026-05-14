@@ -14,19 +14,18 @@ from .routers import search, products, tracking, admin
 settings = get_settings()
 
 
-def _ensure_analytics_duration_column():
-    """Add duration_seconds for existing DBs (create_all does not ALTER)."""
+def _ensure_analytics_columns():
+    """Add missing columns to analytics_events for existing DBs (create_all does not ALTER)."""
     try:
         insp = inspect(engine)
         if "analytics_events" not in insp.get_table_names():
             return
         cols = {c["name"] for c in insp.get_columns("analytics_events")}
-        if "duration_seconds" in cols:
-            return
         with engine.begin() as conn:
-            conn.execute(
-                text("ALTER TABLE analytics_events ADD COLUMN duration_seconds INTEGER")
-            )
+            if "duration_seconds" not in cols:
+                conn.execute(text("ALTER TABLE analytics_events ADD COLUMN duration_seconds INTEGER"))
+            if "ab_variant" not in cols:
+                conn.execute(text("ALTER TABLE analytics_events ADD COLUMN ab_variant VARCHAR(10)"))
     except Exception as e:
         print(f"Analytics column migration (optional): {e}")
 
@@ -44,7 +43,7 @@ async def lifespan(app: FastAPI):
 
     # Startup: Create database tables
     Base.metadata.create_all(bind=engine)
-    _ensure_analytics_duration_column()
+    _ensure_analytics_columns()
     log.info("Database tables ready")
     
     # Pre-load embedding model

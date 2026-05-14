@@ -18,16 +18,16 @@ class SmartSearch_REST_Security {
      */
     public static function permission_with_nonce_and_ratelimit($request, $bucket) {
         if (!class_exists('WooCommerce')) {
-            return new WP_Error('rest_forbidden', __('WooCommerce is required.', 'smartsearch-ai'), ['status' => 503]);
+            return new WP_Error('rest_forbidden', __('WooCommerce is required.', 'smartsearch-lite'), ['status' => 503]);
         }
 
         $nonce = $request->get_header('X-WP-Nonce');
         if (!$nonce || !wp_verify_nonce(sanitize_text_field(wp_unslash($nonce)), 'wp_rest')) {
-            return new WP_Error('rest_forbidden', __('Invalid or expired session. Refresh the page.', 'smartsearch-ai'), ['status' => 403]);
+            return new WP_Error('rest_forbidden', __('Invalid or expired session. Refresh the page.', 'smartsearch-lite'), ['status' => 403]);
         }
 
         if (!self::rate_limit_allow($bucket)) {
-            return new WP_Error('rest_too_many_requests', __('Too many requests. Please wait a moment.', 'smartsearch-ai'), ['status' => 429]);
+            return new WP_Error('rest_too_many_requests', __('Too many requests. Please wait a moment.', 'smartsearch-lite'), ['status' => 429]);
         }
 
         return true;

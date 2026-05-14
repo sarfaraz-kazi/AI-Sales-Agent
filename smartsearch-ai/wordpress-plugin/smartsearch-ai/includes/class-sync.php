@@ -32,9 +32,13 @@ class SmartSearch_Sync {
             return new WP_Error('license', __('SmartSearch license is not active.', 'smartsearch-ai'));
         }
         
-        $api_key = get_option('smartsearch_api_key', '');
-        if (empty($api_key)) {
-            return new WP_Error('no_api_key', 'API key not configured');
+        // In addon mode the key is under smartsearch_pro_api_key; standalone uses smartsearch_api_key.
+        $api_key = (string) get_option( 'smartsearch_pro_api_key', '' );
+        if ( $api_key === '' ) {
+            $api_key = (string) get_option( 'smartsearch_api_key', '' );
+        }
+        if ( empty( $api_key ) ) {
+            return new WP_Error( 'no_api_key', 'API key not configured' );
         }
         
         $wpdb->insert(

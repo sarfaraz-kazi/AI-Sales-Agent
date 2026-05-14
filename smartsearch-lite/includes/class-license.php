@@ -85,6 +85,21 @@ class SmartSearch_License {
 			return [ 'success' => false, 'message' => __( 'Please enter a license key.', 'smartsearch-lite' ) ];
 		}
 
+		// Dev test key — bypasses remote server. Remove or override via filter before going live.
+		$test_key = (string) apply_filters( 'smartsearch_test_license_key', 'TEST-SMARTSEARCH-PRO-2026' );
+		if ( $test_key !== '' && $key === $test_key ) {
+			update_option( self::OPTION_KEY,    $key );
+			update_option( self::OPTION_STATUS, self::STATUS_ACTIVE );
+			update_option( self::OPTION_EXPIRY, '2099-12-31' );
+			update_option( self::OPTION_PLAN,   'pro' );
+			return [
+				'success'    => true,
+				'message'    => __( 'Test license activated. Remove this key before going live.', 'smartsearch-lite' ),
+				'expires_at' => '2099-12-31',
+				'plan'       => 'pro',
+			];
+		}
+
 		$response = wp_remote_post(
 			$this->verify_url,
 			[

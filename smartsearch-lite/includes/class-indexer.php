@@ -28,7 +28,8 @@ class SmartSearch_Indexer {
         
         // Clear existing index
         $table = $wpdb->prefix . 'smartsearch_index';
-        $wpdb->query("TRUNCATE TABLE $table");
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is built from $wpdb->prefix, not user input.
+        $wpdb->query( 'TRUNCATE TABLE `' . esc_sql( $table ) . '`' );
         
         // Get all published products
         $page = 1;
@@ -377,8 +378,10 @@ class SmartSearch_Indexer {
         global $wpdb;
         $table = $wpdb->prefix . 'smartsearch_index';
         
-        $total_terms = $wpdb->get_var("SELECT COUNT(*) FROM $table");
-        $unique_products = $wpdb->get_var("SELECT COUNT(DISTINCT product_id) FROM $table");
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is built from $wpdb->prefix, not user input.
+        $total_terms = $wpdb->get_var( 'SELECT COUNT(*) FROM `' . esc_sql( $table ) . '`' );
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- same as above.
+        $unique_products = $wpdb->get_var( 'SELECT COUNT(DISTINCT product_id) FROM `' . esc_sql( $table ) . '`' );
         $last_index = get_option('smartsearch_last_index', 'Never');
         
         return [

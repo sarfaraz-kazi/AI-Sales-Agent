@@ -13,8 +13,18 @@ class SmartSearch_API {
     private $api_key;
     
     public function __construct() {
-        $this->api_url = SMARTSEARCH_API_URL;
-        $this->api_key = get_option('smartsearch_api_key', '');
+        // In addon mode (alongside Lite) the URL and key come from WP options
+        // set in Lite's settings page. Fall back to the compiled constant only
+        // when running standalone (no Lite plugin active).
+        $url = (string) get_option( 'smartsearch_pro_api_url', '' );
+        $this->api_url = $url !== '' ? trailingslashit( $url ) : SMARTSEARCH_PRO_API_URL;
+
+        // Key stored under different option names depending on which admin is active.
+        $key = (string) get_option( 'smartsearch_pro_api_key', '' );
+        if ( $key === '' ) {
+            $key = (string) get_option( 'smartsearch_api_key', '' );
+        }
+        $this->api_key = $key;
     }
     
     /**

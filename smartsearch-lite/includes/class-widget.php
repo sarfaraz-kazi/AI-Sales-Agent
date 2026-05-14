@@ -53,7 +53,9 @@ class SmartSearch_Widget {
         
         $pro_url = (string) get_option( 'smartsearch_pro_api_url', '' );
         $pro_key = (string) get_option( 'smartsearch_pro_api_key', '' );
-        $use_pro = SmartSearch_License::is_active() && ! empty( $pro_url ) && ! empty( $pro_key );
+        // Pro mode unlocked by an active license key OR by the Pro plugin being installed.
+        $pro_unlocked = SmartSearch_License::is_active() || defined( 'SMARTSEARCH_PRO_LOADED' );
+        $use_pro      = $pro_unlocked && ! empty( $pro_url ) && ! empty( $pro_key );
 
         $script_config = [
             'mode'        => $use_pro ? 'pro' : 'lite',

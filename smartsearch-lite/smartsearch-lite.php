@@ -62,7 +62,7 @@ final class SmartSearch_AI {
         add_action('admin_init', function() {
             if (!class_exists('WooCommerce') && current_user_can('activate_plugins')) {
                 add_action('admin_notices', function() {
-                    echo '<div class="notice notice-error"><p><strong>SmartSearch AI Lite</strong> requires WooCommerce to be installed and active.</p></div>';
+                    echo '<div class="notice notice-error"><p><strong>' . esc_html__( 'SmartSearch AI Lite', 'smartsearch-lite' ) . '</strong> ' . esc_html__( 'requires WooCommerce to be installed and active.', 'smartsearch-lite' ) . '</p></div>';
                 });
                 deactivate_plugins(plugin_basename(__FILE__));
             }

@@ -126,28 +126,67 @@ async def search_products(
     )
 
 
+_GENDER_KEYWORDS = {
+    "men":   ["men", "mens", "men's", "male", "gents", "boys", "boy", "him"],
+    "women": ["women", "womens", "women's", "female", "ladies", "girls", "girl", "her"],
+    "kids":  ["kids", "children", "child", "baby", "infant", "toddler"],
+}
+
+
+def _result_text(result: dict) -> str:
+    """Build a lowercase haystack from the fields most likely to signal category/occasion/gender."""
+    return " ".join(filter(None, [
+        result.get("name", "").lower(),
+        " ".join(result.get("categories", [])).lower(),
+        " ".join(result.get("tags", [])).lower(),
+    ]))
+
+
 def _rerank_results(results: list, intent) -> list:
-    """Boost results that match extracted filters."""
+    """Boost results that match extracted filters (color, category, occasion, gender)."""
     for result in results:
-        boost = 0
+        boost = 0.0
 
+        # Color match via product attributes
         if intent.colors:
-            result_colors = result.get("attributes", {}).get("color", [])
-            if isinstance(result_colors, str):
-                result_colors = [result_colors.lower()]
-            else:
-                result_colors = [c.lower() for c in result_colors]
-
+            attrs = result.get("attributes", {})
+            raw_colors = attrs.get("color", attrs.get("Color", []))
+            if isinstance(raw_colors, str):
+                raw_colors = [raw_colors]
+            result_colors = [c.lower() for c in raw_colors]
             if any(c in result_colors for c in intent.colors):
                 boost += 0.1
 
+        # Category match
         if intent.categories:
             result_cats = [c.lower() for c in result.get("categories", [])]
             if any(c in result_cats for c in intent.categories):
                 boost += 0.1
 
+        # Occasion match — check name, categories, and tags for occasion keywords
+        if intent.occasions:
+            haystack = _result_text(result)
+            # Expand each occasion to its common keywords
+            _OCCASION_WORDS = {
+                "wedding":     ["wedding", "bridal", "shaadi", "bride", "marriage"],
+                "party":       ["party", "birthday", "celebration", "festive", "festival"],
+                "casual":      ["casual", "daily", "everyday"],
+                "formal":      ["formal", "office", "professional", "work"],
+                "gift":        ["gift", "gifting", "present"],
+                "traditional": ["traditional", "ethnic", "desi", "indian"],
+            }
+            for occ in intent.occasions:
+                if any(kw in haystack for kw in _OCCASION_WORDS.get(occ, [occ])):
+                    boost += 0.1
+                    break  # one occasion match is enough
+
+        # Gender match — check name, categories, tags
+        if intent.gender:
+            haystack = _result_text(result)
+            if any(kw in haystack for kw in _GENDER_KEYWORDS.get(intent.gender, [])):
+                boost += 0.1
+
         result["relevance_score"] = min(1.0, result["relevance_score"] + boost)
 
     results.sort(key=lambda x: x["relevance_score"], reverse=True)
-
     return results
