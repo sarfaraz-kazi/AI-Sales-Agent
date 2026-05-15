@@ -83,8 +83,19 @@ final class SmartSearch_AI {
     
     private function init_hooks() {
         add_action('plugins_loaded', [$this, 'init']);
+        add_filter('cron_schedules', [$this, 'add_cron_schedules']);
         register_activation_hook(__FILE__, [$this, 'activate']);
         register_deactivation_hook(__FILE__, [$this, 'deactivate']);
+    }
+
+    public function add_cron_schedules(array $schedules): array {
+        if (!isset($schedules['weekly'])) {
+            $schedules['weekly'] = [
+                'interval' => WEEK_IN_SECONDS,
+                'display'  => __('Once Weekly', 'smartsearch-lite'),
+            ];
+        }
+        return $schedules;
     }
     
     public function init() {

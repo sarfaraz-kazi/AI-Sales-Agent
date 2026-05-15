@@ -12,10 +12,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class SmartSearch_License {
 
-	const OPTION_KEY    = 'smartsearch_license_key';
-	const OPTION_STATUS = 'smartsearch_license_status';
-	const OPTION_EXPIRY = 'smartsearch_license_expires';
-	const OPTION_PLAN   = 'smartsearch_license_plan';
+	const OPTION_KEY        = 'smartsearch_license_key';
+	const OPTION_STATUS     = 'smartsearch_license_status';
+	const OPTION_EXPIRY     = 'smartsearch_license_expires';
+	const OPTION_PLAN       = 'smartsearch_license_plan';
+	const OPTION_LAST_CHECK = 'smartsearch_license_last_check';
 
 	const STATUS_ACTIVE   = 'active';
 	const STATUS_INVALID  = 'invalid';
@@ -88,10 +89,11 @@ class SmartSearch_License {
 		// Dev test key — bypasses remote server. Remove or override via filter before going live.
 		$test_key = (string) apply_filters( 'smartsearch_test_license_key', 'TEST-SMARTSEARCH-PRO-2026' );
 		if ( $test_key !== '' && $key === $test_key ) {
-			update_option( self::OPTION_KEY,    $key );
-			update_option( self::OPTION_STATUS, self::STATUS_ACTIVE );
-			update_option( self::OPTION_EXPIRY, '2099-12-31' );
-			update_option( self::OPTION_PLAN,   'pro' );
+			update_option( self::OPTION_KEY,        $key );
+			update_option( self::OPTION_STATUS,     self::STATUS_ACTIVE );
+			update_option( self::OPTION_EXPIRY,     '2099-12-31' );
+			update_option( self::OPTION_PLAN,       'pro' );
+			update_option( self::OPTION_LAST_CHECK, time() );
 			return [
 				'success'    => true,
 				'message'    => __( 'Test license activated. Remove this key before going live.', 'smartsearch-lite' ),
@@ -130,10 +132,11 @@ class SmartSearch_License {
 		}
 
 		if ( ! empty( $body['valid'] ) ) {
-			update_option( self::OPTION_KEY,    $key );
-			update_option( self::OPTION_STATUS, self::STATUS_ACTIVE );
-			update_option( self::OPTION_EXPIRY, sanitize_text_field( $body['expires_at'] ?? '' ) );
-			update_option( self::OPTION_PLAN,   sanitize_text_field( $body['plan'] ?? '' ) );
+			update_option( self::OPTION_KEY,        $key );
+			update_option( self::OPTION_STATUS,     self::STATUS_ACTIVE );
+			update_option( self::OPTION_EXPIRY,     sanitize_text_field( $body['expires_at'] ?? '' ) );
+			update_option( self::OPTION_PLAN,       sanitize_text_field( $body['plan'] ?? '' ) );
+			update_option( self::OPTION_LAST_CHECK, time() );
 
 			return [
 				'success'    => true,
@@ -191,8 +194,67 @@ class SmartSearch_License {
 	}
 
 	/**
+	 * Silent verification — sends action=verify, never action=activate.
+	 *
+	 * Returns: true  = server confirmed valid (status updated to active).
+	 *          false = server explicitly rejected (status updated to invalid).
+	 *          null  = server unreachable or 5xx — caller decides grace behaviour.
+	 */
+	public function verify(): ?bool {
+		$key = self::get_key();
+		if ( empty( $key ) ) {
+			return false;
+		}
+
+		$response = wp_remote_post(
+			$this->verify_url,
+			[
+				'timeout'    => 15,
+				'user-agent' => 'SmartSearch-Lite/' . SMARTSEARCH_VERSION . '; ' . home_url( '/' ),
+				'body'       => [
+					'license_key' => $key,
+					'site_url'    => home_url( '/' ),
+					'action'      => 'verify',
+					'plugin'      => 'smartsearch-lite',
+					'version'     => SMARTSEARCH_VERSION,
+				],
+			]
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return null;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( $code >= 500 ) {
+			return null;
+		}
+
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( ! is_array( $body ) ) {
+			return null;
+		}
+
+		if ( ! empty( $body['valid'] ) ) {
+			update_option( self::OPTION_STATUS,     self::STATUS_ACTIVE );
+			update_option( self::OPTION_LAST_CHECK, time() );
+			update_option( self::OPTION_EXPIRY,     sanitize_text_field( $body['expires_at'] ?? '' ) );
+			update_option( self::OPTION_PLAN,       sanitize_text_field( $body['plan'] ?? '' ) );
+			return true;
+		}
+
+		// Server explicitly rejected — hard failure, grace does not apply.
+		update_option( self::OPTION_STATUS, self::STATUS_INVALID );
+		update_option( self::OPTION_EXPIRY, '' );
+		update_option( self::OPTION_PLAN,   '' );
+		return false;
+	}
+
+	/**
 	 * Periodic license recheck — hooked to weekly WP-Cron event.
 	 * Silently updates status; does not send admin notices.
+	 * Uses verify() (action=verify) so the server never counts this as a new activation.
+	 * Applies a grace window when the server is temporarily unreachable.
 	 */
 	public function periodic_recheck(): void {
 		$key = self::get_key();
@@ -200,10 +262,21 @@ class SmartSearch_License {
 			return;
 		}
 
-		$result = $this->activate( $key );
-		if ( ! $result['success'] ) {
+		$result = $this->verify();
+
+		if ( $result === null ) {
+			// Server unreachable — honour grace window before invalidating.
+			$last_check = (int) get_option( self::OPTION_LAST_CHECK, 0 );
+			$grace_secs = (int) apply_filters( 'smartsearch_license_grace_days', 3 ) * DAY_IN_SECONDS;
+
+			if ( $last_check > 0 && ( time() - $last_check ) < $grace_secs ) {
+				return; // Still within grace — leave status unchanged.
+			}
+
 			update_option( self::OPTION_STATUS, self::STATUS_INVALID );
 		}
+		// true → already handled in verify().
+		// false → already handled in verify().
 	}
 
 	// -------------------------------------------------------------------------

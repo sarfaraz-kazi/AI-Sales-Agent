@@ -81,12 +81,16 @@ Widget JS
 
 ```
 smartsearch-lite/
-├── smartsearch-ai.php           Singleton bootstrap (SmartSearch_AI class)
+├── smartsearch-lite.php         Singleton bootstrap (SmartSearch_AI class)
 │                                Creates 3 tables on activation, seeds synonyms,
-│                                registers REST routes for /search and /suggestions
+│                                registers REST routes for /search and /suggestions,
+│                                registers 'weekly' cron schedule via add_cron_schedules(),
+│                                schedules smartsearch_license_periodic_check on activation
 ├── includes/
 │   ├── functions.php            smartsearch_lite_get_quick_chips() helper
 │   ├── class-rest-security.php  Nonce verification + sliding-window rate limit (transients)
+│   ├── class-license.php        License activate / verify / deactivate + weekly cron recheck
+│   │                            Five WP options: key, status, expires, plan, last_check
 │   ├── class-parser.php         Rule-based intent parser
 │   ├── class-search.php         Search engine (scoring, boosts, fallbacks)
 │   ├── class-indexer.php        MySQL index builder (handles simple + variable products)
@@ -94,7 +98,7 @@ smartsearch-lite/
 │   ├── class-widget.php         Widget injection + wp_localize_script
 │   ├── class-tracker.php        POST /wp-json/smartsearch/v1/track REST endpoint
 │   ├── class-shop-search.php    pre_get_posts hook for theme search box
-│   └── view-pro-upgrade.php     Pro upsell page
+│   └── view-pro-upgrade.php     License UI (active/inactive states) + Pro upsell page
 └── assets/
     ├── css/admin.css, css/widget.css
     └── js/admin.js, js/widget.js  (widget.js is vanilla JS, XSS-safe via textContent)
@@ -186,6 +190,16 @@ tests/
 ## Key Classes and Their Responsibilities
 
 ### Lite PHP Classes
+
+**`SmartSearch_License`** (`class-license.php`)
+- `activate($key)` → remote POST with `action=activate`; on success writes key/status/expiry/plan/last_check
+- `verify()` → remote POST with `action=verify` (never counts as a seat activation); returns `true` (confirmed), `false` (hard rejected), or `null` (server unreachable/5xx)
+- `deactivate()` → non-blocking remote call, clears status/expiry/plan locally; keeps key so field re-populates
+- `periodic_recheck()` → hooked to weekly cron `smartsearch_license_periodic_check`; calls `verify()`, applies 3-day offline grace on `null`, marks invalid immediately on `false`
+- `is_active()` → static; reads stored `smartsearch_license_status` only — grace logic lives in `periodic_recheck()`
+- `masked_key()` → static; shows last 4 chars, rest replaced with `•`
+- Five stored options: `smartsearch_license_key`, `smartsearch_license_status`, `smartsearch_license_expires`, `smartsearch_license_plan`, `smartsearch_license_last_check`
+- Filterable: `smartsearch_license_verify_url`, `smartsearch_license_grace_days` (int, default 3), `smartsearch_test_license_key` (set to `''` before production)
 
 **`SmartSearch_Parser`** (`class-parser.php`)
 - `parse($query)` → returns array with price_min, price_max, colors, occasions, gender, keywords
@@ -353,10 +367,12 @@ POST /wp-json/smartsearch/v1/track         { event, session_id, product_id, quer
 ## Deployment Checklist
 
 ### Lite
-- [ ] Replace `Author: Your Name` and `Plugin URI` in `smartsearch-lite/smartsearch-ai.php`
+- [ ] Replace `Author: Your Name` and `Plugin URI` in `smartsearch-lite/smartsearch-lite.php`
+- [ ] Remove or blank the `smartsearch_test_license_key` filter default before publishing
 - [ ] Test on a real WooCommerce install with products
 - [ ] Verify widget appears and returns results
 - [ ] Confirm theme search integration works (enable in settings)
+- [ ] Verify weekly cron fires: activate plugin, confirm `smartsearch_license_periodic_check` is scheduled in WP cron viewer
 
 ### Premium Backend
 - [ ] Change `ADMIN_SECRET_KEY` in `docker-compose.yml` from `change-me-before-production`
@@ -390,3 +406,6 @@ POST /wp-json/smartsearch/v1/track         { event, session_id, product_id, quer
 - The Lite plugin is the freemium driver — keep it functional and fast.
 - The Python backend uses `paraphrase-multilingual-MiniLM-L12-v2` (NOT `all-MiniLM-L6-v2`) because Indian stores need Hindi/Gujarati support.
 - `VectorSearchService` uses lazy initialization — the Qdrant connection is made on first API call, not at import time. This prevents startup crashes when Qdrant container is still initializing.
+- **License recheck cron must use `verify()` (action=verify), never `activate()` (action=activate).** Sending activate on every weekly cron would consume activation slots on the server and appear as new installations.
+- **WordPress does not ship a `weekly` cron interval.** The `add_cron_schedules()` method in `SmartSearch_AI` registers it. If this filter is missing, the `smartsearch_license_periodic_check` event is silently never scheduled.
+- **Offline grace window is 3 days by default** (`smartsearch_license_grace_days` filter). Grace applies only when the server is unreachable — hard rejections from the server disable Pro features immediately regardless of the grace window.

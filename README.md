@@ -305,10 +305,11 @@ curl -X POST http://localhost:8000/v1/search \
 
 ```
 smartsearch-lite/
-├── smartsearch-ai.php          Main plugin file — bootstrap, DB tables, REST routes
+├── smartsearch-lite.php        Main plugin file — bootstrap, DB tables, REST routes, cron scheduling
 ├── includes/
 │   ├── functions.php           Shared helpers (quick chip labels)
 │   ├── class-rest-security.php Nonce verification + per-IP sliding-window rate limit
+│   ├── class-license.php       License activate / verify / deactivate + weekly cron recheck
 │   ├── class-parser.php        Rule-based intent parser (price, color, occasion, gender)
 │   ├── class-search.php        Search engine (scoring, synonym expansion, boosts, fallbacks)
 │   ├── class-indexer.php       MySQL index builder (simple + variable products)
@@ -316,13 +317,12 @@ smartsearch-lite/
 │   ├── class-widget.php        Widget injection + script localization
 │   ├── class-tracker.php       REST tracking endpoint
 │   ├── class-shop-search.php   Theme search integration (pre_get_posts hook)
-│   └── view-pro-upgrade.php    Pro upgrade prompt page
+│   └── view-pro-upgrade.php    License UI + Pro upgrade prompt page
 ├── assets/
 │   ├── css/admin.css           Admin page styles
 │   ├── css/widget.css          Widget styles
-│   ├── js/admin.js             Admin AJAX (rebuild index, color picker)
+│   ├── js/admin.js             Admin AJAX (rebuild index, color picker, license activate/deactivate)
 │   └── js/widget.js            Storefront widget — vanilla JS, no jQuery
-└── readme.txt
 ```
 
 ### Premium WordPress Plugin
@@ -377,6 +377,50 @@ smartsearch-ai/backend/
 
 ---
 
+## License & Freemium Upgrade
+
+The Lite plugin is fully functional with no license required. A Pro license key unlocks the Pro API Settings card in the admin UI and enables semantic search via the FastAPI backend.
+
+### Upgrade flow
+
+1. Go to **SmartSearch → SmartSearch AI** in wp-admin
+2. Enter your license key and click **Activate License**
+3. The plugin calls `POST https://plugatiq.com/wp-json/smartsearch-license/v1/validate` with `action=activate`
+4. On success the header badge flips to **"Pro Active"** and the Pro API Settings card appears
+5. Paste your FastAPI backend URL and tenant `sk_live_...` key, click **Test Connection**, then **Sync Products Now**
+6. The widget switches to semantic mode on the next page load automatically
+
+### WP options written by the license system
+
+| Option | Set by | Value |
+|---|---|---|
+| `smartsearch_license_key` | `activate()` | Raw key — retained after deactivation for re-entry UX |
+| `smartsearch_license_status` | `activate()` / `verify()` | `active` · `invalid` · `expired` · `inactive` |
+| `smartsearch_license_expires` | `activate()` / `verify()` | Expiry date string from server |
+| `smartsearch_license_plan` | `activate()` / `verify()` | Plan name from server |
+| `smartsearch_license_last_check` | `activate()` / `verify()` | Unix timestamp of last confirmed-valid server response |
+
+### Anti-piracy recheck (weekly cron)
+
+A weekly WP-Cron event (`smartsearch_license_periodic_check`) silently re-verifies the key by sending `action=verify` — never `action=activate`, so the server never counts it as a new seat activation.
+
+**Offline grace window:** if the licensing server is temporarily unreachable (network error or 5xx), Pro features stay active for up to **3 days** after the last successful check (filterable via `smartsearch_license_grace_days`). If the server explicitly rejects the key, Pro features disable immediately — no grace. If the server stays unreachable past the grace window, the widget falls back to Lite keyword mode silently on the next page load.
+
+### Customisation filters
+
+```php
+// Override the license server endpoint
+add_filter( 'smartsearch_license_verify_url', fn() => 'https://mysite.com/wp-json/edd-sl/v3/' );
+
+// Extend the offline grace period (days)
+add_filter( 'smartsearch_license_grace_days', fn() => 7 );
+
+// Override the CTA URL on the upgrade page
+add_filter( 'smartsearch_pro_upgrade_url', fn() => 'https://plugatiq.com/smartsearch-pro/' );
+```
+
+---
+
 ## Plan Limits (SaaS Tiers)
 
 | Plan | Monthly queries | Suggested price |
@@ -418,6 +462,9 @@ Monthly usage resets by calling `POST /v1/admin/reset-all-usage` with the admin 
 | Premium empty results | Run product sync; verify Qdrant has indexed points; check `in_stock` filter matches your catalog |
 | Backend slow on first request | First run downloads the embedding model (~500MB); allow several minutes |
 | `yourserver.com` admin notice | Set `SMARTSEARCH_API_URL` in `smartsearch-ai.php` to your real server address |
+| License key shows invalid | Check your plugatiq.com account — key may be already active on another site or expired |
+| Pro features disappeared after working | Weekly cron recheck failed; check server reachability. Grace window is 3 days. Re-enter key on the SmartSearch AI tab to force a fresh activation |
+| Pro API Settings card not visible | License must be `active` AND both API URL and API key must be saved; all three gates must pass |
 
 ---
 
